@@ -73,15 +73,47 @@ const View = (() => {
     `return vec3(.7);}
  void main(){float m=floor(mat+.5),f=floor(side+.5);vec2 uv=f<2.?w.zy:(f<4.?w.xz:w.xy);vec2 px=floor(uv*12.);float pix=rnd(px),large=rnd(floor(uv*3.)),cell=rnd(floor(uv+.0001));
  vec3 col=color(m);float pat=(pix-.5)*.105+(large-.5)*.105+(cell-.5)*.06;float alpha=1.;
- if(m==1.||m==17.){if(f!=2.&&(f==3.||fract(w.y)<.77+.12*rnd(vec2(floor(uv.x*6.),floor(w.y)))))col=color(2.);}
+ // Natural materials use world-space coordinates, continuous across greedy quads.
+ if(m==1.||m==17.){
+   float tintField=smoothstep(.14,.86,large);
+   vec3 grassDark=m==1.?vec3(.37,.48,.19):vec3(.22,.39,.28);
+   vec3 grassLight=m==1.?vec3(.62,.70,.32):vec3(.42,.61,.46);
+   vec3 grass=mix(grassDark,grassLight,tintField);
+   float grassEdge=.76+.13*rnd(vec2(floor(uv.x*6.),floor(w.y)));
+   if(f==2.)col=grass*(.94+.12*cell);
+   else if(f==3.)col=color(2.);
+   else{
+     col=mix(color(2.)*(.89+.19*large),grass,step(grassEdge,fract(w.y)));
+     col*=1.-.12*(1.-smoothstep(.025,.12,abs(fract(w.y)-grassEdge)));
+   }
+   pat*=.62;
+ }
+ if(m==2.){
+   col=mix(vec3(.36,.235,.14),vec3(.66,.47,.28),smoothstep(.10,.90,large));
+   col*=.94+.12*cell;
+   pat*=.68;
+ }
+ if(m==3.){
+   // Angular mineral strata, not a repeated outline around each block.
+   float strata=fract((uv.y+floor(uv.x*2.)*.075)*2.4+(large-.5)*.18);
+   float fissure=1.-smoothstep(.025,.12,strata);
+   col=mix(vec3(.41,.43,.43),vec3(.66,.64,.58),large);
+   col*=1.-.18*fissure;
+   pat*=.77;
+ }
  // Botanical surfaces retain their original block IDs and atlas-free batching.
  if(m==5.||m==27.){
    if(f==2.||f==3.){
      vec2 q=abs(fract(uv)-.5);float rings=max(q.x,q.y);
-     col*=.91+.23*smoothstep(.25,.48,rings)+.12*sin(rings*65.);
+     col*=.92+.20*smoothstep(.25,.48,rings)+.11*sin(rings*65.);
+     col=mix(col,col*.63,smoothstep(.40,.49,rings));
    }else{
      float bark=rnd(vec2(floor(uv.x*13.),floor(uv.y*1.8)));
-     col*=.77+.40*bark;pat*=.62;
+     col*=.79+.35*bark;pat*=.60;
+     if(quality>0.){
+       float seam=1.-smoothstep(.035,.12,fract(uv.x*5.+(large-.5)*.18));
+       col*=1.-.16*seam;
+     }
    }
  }
  if(m==6.||m==18.){
@@ -90,14 +122,30 @@ const View = (() => {
    vec3 tipLeaf=m==6.?vec3(.47,.66,.22):vec3(.29,.55,.43);
    col=mix(shadeLeaf,tipLeaf,smoothstep(.19,.83,cluster));
    col*=.91+.16*pix;pat*=.52;
+   if(quality>0.){
+     float leafEdge=smoothstep(.48,.85,cluster);
+     col+=leafEdge*vec3(.045,.058,.018)*(f==2.?1.:.6);
+     col*=.95+.10*cell;
+   }
  }
- if(m==19.){col=mix(vec3(.19,.31,.19),color(19.)*1.14,smoothstep(.20,.80,large));pat*=.7;}
- if(m==4.){col*=.95+.07*sin(uv.x*17.+uv.y*8.);pat*=.43;}
+ if(m==19.){
+   col=mix(vec3(.17,.30,.18),vec3(.44,.60,.31),smoothstep(.20,.80,large));
+   col*=.92+.16*cell;pat*=.56;
+ }
+ if(m==4.){
+   float ripple=sin(uv.x*12.+uv.y*6.+(large-.5)*1.4);
+   col=mix(vec3(.66,.54,.34),vec3(.89,.81,.59),.48+.16*ripple+.22*cell);
+   pat*=.35;
+ }
  if(m==32.){
    float vein=abs(fract(uv.x*2.+uv.y*.75+(large-.5)*.15)-.5);
-   col=mix(color(32.)*.82,vec3(.83,.95,.98),1.-smoothstep(.025,.12,vein));pat*=.36;
+   col=mix(vec3(.38,.66,.76),vec3(.83,.95,.98),1.-smoothstep(.025,.12,vein));
+   col*=.89+.19*large;pat*=.28;
  }
- if(m==33.){col=mix(color(33.)*.71,color(33.)*1.24,large);pat*=.74;}
+ if(m==33.){
+   col=mix(vec3(.23,.24,.29),vec3(.47,.46,.49),large);
+   col=mix(col,vec3(.52,.39,.30),smoothstep(.78,.96,cell)*.28);pat*=.64;
+ }
  if(m==8.||m==12.||m==15.||m==49.||m==50.||m==51.||m==52.||m==53.||m==55.||m==57.||m==58.||m==59.||m==60.||m==61.||m==62.||m==63.||m==64.||m==68.||m==77.||m==78.||m==79.){if(fract(uv.y*3.)<.08||fract(uv.x+floor(uv.y*3.)*.37)<.035)col*=.6;if(m==12.&&f==2.&&min(fract(uv.x*3.),fract(uv.y*3.))<.12)col*=.59;if(m==15.&&f!=2.&&fract(w.y)>.46&&fract(w.y)<.61)col*=.5;}
  // Handcrafted stations share the original palette but have distinct grain,
  // fine seams and hardware highlights, with no texture downloads.
@@ -140,8 +188,13 @@ const View = (() => {
    col+=vec3(1.,.78,.42)*glint*.9+max(0.,wave-1.72)*vec3(.13,.22,.21)*light;
    pat*=.10;alpha=.48+.44*fres;
  }
- if(m==80.){col=mix(vec3(.25,.43,.18),vec3(.45,.64,.28),large);pat*=.45;}
- if(m==81.||m==82.){col=mix(color(m)*.85,color(m)*1.15,pix);pat*=.3;}
+ if(m==80.){
+   col=mix(vec3(.24,.41,.16),vec3(.50,.66,.27),large);
+   col*=.91+.15*cell;pat*=.40;
+ }
+ if(m==81.||m==82.){
+   col=mix(color(m)*.77,color(m)*1.18,smoothstep(.12,.85,pix));pat*=.25;
+ }
  if(m==31.){vec2 tile=abs(fract(uv)-.5);float ring=abs(tile.x+tile.y-.29);col=mix(color(31.),vec3(.84,.62,.29),1.-smoothstep(.022,.045,ring));}
  if(m==28.||m==29.||m==30.){
    vec2 t=abs(fract(uv)-.5);float diamond=t.x+t.y;
