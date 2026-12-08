@@ -151,6 +151,9 @@ const Game = (() => {
       this.paused = true;
       this.pending = new Set();
       this.busy = false;
+      this.chunkResult = null;
+      this.chunkFrame = null;
+      this.chunkTimer = null;
       this.alive = true;
       this.saveChain = Promise.resolve();
       this.dirtySave = false;
@@ -170,10 +173,12 @@ const Game = (() => {
       if (location.protocol === 'file:' && !globalThis.PRISMA_WORKER) return;
       try {
         this.worker = new Worker(globalThis.PRISMA_WORKER || 'js/worker.js');
-        this.worker.onmessage = (e) => this.received(e.data);
+        this.worker.onmessage = (e) => this.queueChunkResult(e.data);
         this.worker.onerror = () => {
           this.worker.terminate();
           this.worker = null;
+          // A completed result awaiting upload remains valid even if the worker exits.
+          if (this.chunkResult) return;
           if (this.job) this.pending.add(key(this.job.cx, this.job.cz));
           this.busy = false;
           this.pump();
@@ -220,6 +225,7 @@ const Game = (() => {
       for (let k of this.pending) {
         let [x, z] = k.split(',').map(Number),
           d = (x - this.cx) ** 2 + (z - this.cz) ** 2 - (this.chunks.has(k) ? 100 : 0);
+        if (x === this.cx && z === this.cz && !this.chunks.has(k)) d = -Infinity;
         if (d < dist) {
           best = k;
           dist = d;
@@ -249,6 +255,35 @@ const Game = (() => {
         setTimeout(() => {
           if (this.alive) this.received(Voxel.makeJob(job, this.cache));
         }, 8);
+    }
+    queueChunkResult(r) {
+      if (!this.alive) return;
+      // The initial chunk must not depend on a visible animation frame.
+      if (!this.ready || this.renderer.type !== 'WebGL' ||
+          typeof requestAnimationFrame !== 'function' ||
+          (typeof document !== 'undefined' && document.hidden)) {
+        this.received(r);
+        return;
+      }
+      // Keep the single job busy until its mesh upload. At most one worker
+      // result is waiting, and uploads normally happen at most once per frame.
+      this.chunkResult = r;
+      const flush = () => this.flushChunkResult();
+      this.chunkFrame = requestAnimationFrame(flush);
+      // Browsers may suspend animation frames when the tab is hidden.
+      this.chunkTimer = setTimeout(flush, 120);
+    }
+    flushChunkResult() {
+      if (!this.chunkResult) return false;
+      const result = this.chunkResult;
+      this.chunkResult = null;
+      if (this.chunkFrame !== null && typeof cancelAnimationFrame === 'function')
+        cancelAnimationFrame(this.chunkFrame);
+      clearTimeout(this.chunkTimer);
+      this.chunkFrame = this.chunkTimer = null;
+      if (!this.alive) return false;
+      this.received(result);
+      return true;
     }
     received(r) {
       if (!this.alive) return;
@@ -2041,6 +2076,10 @@ const Game = (() => {
       clearTimeout(this.debounce);
       clearTimeout(this.saveRetry);
       this.worker?.terminate();
+      if (this.chunkFrame !== null && typeof cancelAnimationFrame === 'function')
+        cancelAnimationFrame(this.chunkFrame);
+      clearTimeout(this.chunkTimer);
+      this.chunkFrame = this.chunkTimer = this.chunkResult = null;
       this.renderer.reset();
     }
   }
