@@ -329,27 +329,41 @@ const View = (() => {
       u[n] = gl.getUniformLocation(prog, n === 'lamps' ? 'lamps[0]' : n);
     return { prog, a, u };
   }
+  // Scalar emission avoids allocating arrays for every vertex of every cuboid.
   function box(buf, x, y, z, sx, sy, sz, id) {
-    const dims = [sx, sy, sz];
-    for (let f = 0; f < 6; f++) {
-      let ax = f >> 1,
-        u = ax === 0 ? 2 : 0,
-        v = ax === 1 ? 2 : 1;
-      for (const [i, j] of [
-        [0, 0],
-        [1, 0],
-        [1, 1],
-        [0, 0],
-        [1, 1],
-        [0, 1],
-      ]) {
-        let p = [x, y, z];
-        if (f % 2 === 0) p[ax] += dims[ax];
-        p[u] += i * dims[u];
-        p[v] += j * dims[v];
-        buf.push(...p, id, f, 1);
-      }
-    }
+    const X=x+sx,Y=y+sy,Z=z+sz;
+    buf.push(
+      X,y,z,id,0,1, X,y,Z,id,0,1, X,Y,Z,id,0,1,
+      X,y,z,id,0,1, X,Y,Z,id,0,1, X,Y,z,id,0,1,
+      x,y,z,id,1,1, x,y,Z,id,1,1, x,Y,Z,id,1,1,
+      x,y,z,id,1,1, x,Y,Z,id,1,1, x,Y,z,id,1,1,
+      x,Y,z,id,2,1, X,Y,z,id,2,1, X,Y,Z,id,2,1,
+      x,Y,z,id,2,1, X,Y,Z,id,2,1, x,Y,Z,id,2,1,
+      x,y,z,id,3,1, X,y,z,id,3,1, X,y,Z,id,3,1,
+      x,y,z,id,3,1, X,y,Z,id,3,1, x,y,Z,id,3,1,
+      x,y,Z,id,4,1, X,y,Z,id,4,1, X,Y,Z,id,4,1,
+      x,y,Z,id,4,1, X,Y,Z,id,4,1, x,Y,Z,id,4,1,
+      x,y,z,id,5,1, X,y,z,id,5,1, X,Y,z,id,5,1,
+      x,y,z,id,5,1, X,Y,z,id,5,1, x,Y,z,id,5,1);
+  }
+  // A conservative sphere includes the tallest boss, animation and all limbs.
+  function entityVisible(x,y,z,eye,r,u,f,px,py,radius=7) {
+    const dx=x-eye[0],dy=y-eye[1],dz=z-eye[2];
+    const depth=dx*f[0]+dy*f[1]+dz*f[2];
+    if(depth < -radius)return false;
+    const horizontal=dx*r[0]+dy*r[1]+dz*r[2];
+    const vertical=dx*u[0]+dy*u[1]+dz*u[2];
+    return Math.abs(horizontal*px)<=depth+radius*Math.hypot(1,px) &&
+      Math.abs(vertical*py)<=depth+radius*Math.hypot(1,py);
+  }
+  // Only an opt-in visual LOD can omit tiny decorative cuboids. Never touch
+  // nearby creatures, bosses, hurt/attacking actors or gameplay state.
+  function mobDetailDistance(m,eye,quality,enabled) {
+    if (!enabled || m.kind==='Guardião Prisma' || m.hurt>0 || m.wind>0 || m.attack>0 || m.dying>0)
+      return 0;
+    const d2=(m.x-eye[0])**2+(m.y-eye[1])**2+(m.z-eye[2])**2;
+    const threshold=[18,25,34][quality]||34;
+    return d2>=threshold**2 ? 1 : 0;
   }
   function tint(g,underwater) {
     const sun = Math.sin((g.time - 0.25) * Math.PI * 2),
@@ -569,9 +583,14 @@ const View = (() => {
       if(g.remotePlayer?.active) explorerAvatar(g.remotePlayer,true);
       // Each creature has its own lightweight voxel anatomy and patterned palette.
       // No GLB models, image atlases or additional draw calls are necessary.
+      this.mobsDrawn=0;this.mobsCulled=0;this.mobsLOD=0;
       for (const mob of g.mobs) {
         const x=mob.x, y=mob.y, z=mob.z;
         if (![x,y,z,mob.face||0].every(Number.isFinite)) continue;
+        if (!entityVisible(x,y,z,eye,r,u,f,px,py)) {this.mobsCulled++;continue;}
+        this.mobsDrawn++;
+        const detail=mobDetailDistance(mob,eye,settings.quality,settings.mobLOD===true);
+        if(detail)this.mobsLOD++;
         const kind=mob.kind || 'Raspejante';
         const t=g.elapsed;
         const speed=Math.max(0,Math.min(1,mob.motion||0));
@@ -599,6 +618,7 @@ const View = (() => {
           sx=Math.max(.025,Math.min(1.3,sx));
           sy=Math.max(.025,Math.min(1.6,sy));
           sz=Math.max(.025,Math.min(1.3,sz));
+          if (detail && sx*sy*sz < .004 && Math.max(sx,sy,sz)<.26) return;
           box(ent,px*s,(py+bob)*s,pz*s,sx*s,sy*s,sz*s,
             recoil>.04&&material!==110 ? 113 : material);
         };
