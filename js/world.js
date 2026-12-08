@@ -1140,6 +1140,31 @@ const Voxel = (() => {
     [0, 0, -1],
   ];
   const transparent = (id) => id === 7 || id === 16 || id === 56 || id === 92;
+  // The procedural terrain is immutable inside the session cache.
+  // Reuse its height/roof maps; only columns with player edits need rescanning.
+  function scanColumn(a, top, column, ht, roof) {
+    ht[column] = 0;
+    roof[column] = 0;
+    for (let y = Math.min(top, H - 1); y > 0; y--) {
+      const b = a[y * 256 + column];
+      if (!b || !blocks[b]?.solid || transparent(b)) continue;
+      if (!ht[column]) ht[column] = y;
+      if (!specialShape(b) || b === 53 || b === 54) {
+        roof[column] = y;
+        break;
+      }
+    }
+  }
+  function terrainHeights(raw) {
+    if (!raw.ht || !raw.roof) {
+      const ht = new Int16Array(256), roof = new Int16Array(256);
+      for (let column = 0; column < 256; column++)
+        scanColumn(raw.a, raw.top, column, ht, roof);
+      raw.ht = ht;
+      raw.roof = roof;
+    }
+    return raw;
+  }
   function makeJob(job, cache) {
     const { cx, cz, seed, edits } = job;
     const neighborhood = new Map();
@@ -1159,35 +1184,28 @@ const Voxel = (() => {
       let raw = cache.get(k);
       if (!raw) {
         raw = generate(cx + dx, cz + dz, seed, job.sites, job.generator);
-        cache.set(k, raw);
-        if (cache.size > 175) cache.delete(cache.keys().next().value);
+      } else {
+        // Refresh recency so frequently reused neighboring terrain stays cached.
+        cache.delete(k);
       }
-      let a = raw.a,
-        top = raw.top;
+      cache.set(k, raw);
+      if (cache.size > 175) cache.delete(cache.keys().next().value);
+      terrainHeights(raw);
+      let { a, top, ht, roof } = raw;
       const changes = edits[k];
       if (changes) {
         a = a.slice();
+        ht = ht.slice();
+        roof = roof.slice();
+        const dirty = new Set();
         for (const i in changes) {
           a[i] = changes[i];
-          top = Math.max(top, Number(i) >> 8);
+          const n = Number(i);
+          top = Math.max(top, n >> 8);
+          dirty.add(n & 255);
         }
+        for (const column of dirty) scanColumn(a, top, column, ht, roof);
       }
-      const ht = new Int16Array(256), roof = new Int16Array(256);
-      for (let z = 0; z < 16; z++)
-        for (let x = 0; x < 16; x++) {
-          const column = z * 16 + x;
-          for (let y = top; y > 0; y--) {
-            const b = a[idx(x, y, z)];
-            if (!b || !blocks[b]?.solid || transparent(b)) continue;
-            if (!ht[column]) ht[column] = y;
-            // Furniture and door panels must not turn a whole column into a roof.
-            // Full blocks and full-width slabs provide approximate skylight cover.
-            if (!specialShape(b) || b === 53 || b === 54) {
-              roof[column] = y;
-              break;
-            }
-          }
-        }
       neighborhood.set(dx + ',' + dz, { a, ht, roof });
       if (!dx && !dz) highest = top;
     }
