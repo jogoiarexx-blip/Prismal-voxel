@@ -128,7 +128,7 @@ const Game = (() => {
       this.notify = notify;
       this.signal = signal;
       this.chunks = new Map();
-      this.sectionMeshes = renderer.type==='WebGL' && settings.sectionMeshes===true;
+      this.sectionMeshes = renderer?.type==='WebGL' && settings.sectionMeshes===true;
       this.sectionDirty = new Map();
       this.revs = new Map();
       this.lit = new Map();
@@ -211,7 +211,7 @@ const Game = (() => {
       this.pump();
     }
     chunkInFlight(k) {
-      return this.chunkSlots.some(s => s.job && key(s.job.cx,s.job.cz) === k);
+      return (this.chunkSlots || []).some(s => s.job && key(s.job.cx,s.job.cz) === k);
     }
     stream(force = false) {
       const cx = Math.floor(this.p.x / 16),
@@ -239,7 +239,7 @@ const Game = (() => {
         for (let x = -r; x <= r; x++) {
           if (x * x + z * z > (r + 0.4) ** 2) continue;
           const k = key(cx + x, cz + z);
-          if ((!this.chunks.has(k) || this.sectionDirty?.has(k)) && !this.chunkInFlight(k)) this.pending.add(k);
+          if ((!this.chunks.has(k) || this.sectionDirty?.has(k)) && !Session.prototype.chunkInFlight.call(this,k)) this.pending.add(k);
         }
       this.pump();
     }
@@ -322,7 +322,7 @@ const Game = (() => {
     }
     received(r,slot) {
       if(!this.alive)return;
-      slot.job=null;slot.completed=false;
+      if (slot) {slot.job=null;slot.completed=false;}
       const k=key(r.cx,r.cz);
       if(Math.abs(r.cx-this.cx)<=this.radius+1 && Math.abs(r.cz-this.cz)<=this.radius+1){
         if(r.rev===(this.revs.get(k)||0)){
@@ -406,7 +406,7 @@ const Game = (() => {
       if ((z & 15) > 12) zs.push(1);
       for (const dx of xs) for (const dz of zs) dirty.add(key(cx + dx, cz + dz));
       for (const id of dirty) {
-        this.markMeshEdit(id,mask);
+        if(this.sectionMeshes)this.markMeshEdit(id,mask);
         this.revs.set(id, (this.revs.get(id) || 0) + 1);
         if (this.chunks.has(id) || id === k) this.pending.add(id);
       }
@@ -509,7 +509,7 @@ const Game = (() => {
         for (const a of xs) for (const b of zs) {
           const neighbor=key(cx+a,cz+b);
           dirty.add(neighbor);
-          this.markMeshEdit(neighbor,mask);
+          if(this.sectionMeshes)this.markMeshEdit(neighbor,mask);
         }
       }
       for (const k of dirty) {
