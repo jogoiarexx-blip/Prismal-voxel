@@ -1191,7 +1191,7 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.34',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.35',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
@@ -1201,6 +1201,7 @@
       'Draw calls: ' + renderer.calls + ' · triângulos: ' + renderer.tris,
       'GPU terreno: ' + (Number.isFinite(renderer.meshBytes)?(renderer.meshBytes/1048576).toFixed(2)+' MiB':'-') + ' · uploads de malha: ' + (renderer.meshUploads ?? '-') + ' · MiB transferidos: ' + (Number.isFinite(renderer.meshUploadedBytes)?(renderer.meshUploadedBytes/1048576).toFixed(2):'-'),
       'LOD de animações distantes: ' + (settings.terrainLOD ? 'ativo' : 'desativado'),
+      'Clima: ' + (settings.weatherEffects===false?'desativado':'ativo') + ' · gotas renderizadas: ' + (renderer.rainDrops ?? '-'),
       'Criaturas: ' + g.mobs.length + ' · desenhadas: ' + (renderer.mobsDrawn ?? '-') + ' · fora da câmera: ' + (renderer.mobsCulled ?? '-') + ' · LOD: ' + (renderer.mobsLOD ?? '-'),
       'Chunks: ' + g.chunks.size + ' · jobs pendentes: ' + g.pending.size + ' · workers: ' + g.chunkSlots.filter(s=>s.worker).length + ' · em processamento: ' + g.chunkSlots.filter(s=>s.job && !s.completed).length + ' · malhas na fila: ' + g.chunkResults.length,
       'Persistência: ' + editedRegions.length + ' regiões alteradas · ' + editedBlocks + ' blocos editados · ' + chestCount + ' baús',
@@ -1291,6 +1292,7 @@
         '<label class="checkline"><input id="sectionMeshes" type="checkbox"> Subchunks experimentais (reabra o mundo para aplicar)</label>' +
         '<label class="checkline"><input id="mobLOD" type="checkbox"> Simplificar pequenos detalhes de criaturas distantes</label>' +
         '<label class="checkline"><input id="terrainLOD" type="checkbox"> Reduzir animação de água e vegetação distantes</label>' +
+        '<label class="checkline"><input id="weatherEffects" type="checkbox"> Clima dinâmico (chuva, nuvens e neblina)</label>' +
         slider('recuo', 'Distância da câmera externa', 2, 6, 0.1, settings.recuo || 3.7, ' m') +
         slider('fov', 'Campo de visão', 55, 100, 1, settings.fov, '°') +
         slider('sensitivity', 'Sensibilidade do mouse', 0.35, 2.5, 0.05, settings.sensitivity, '×') +
@@ -1323,6 +1325,7 @@
       ['sectionMeshes', 'sectionMeshes'],
       ['mobLOD', 'mobLOD'],
       ['terrainLOD', 'terrainLOD'],
+      ['weatherEffects', 'weatherEffects'],
       ['thirdPerson', 'thirdPerson'],
       ['invert', 'invert'],
       ['autoJump', 'autoJump'],
@@ -2015,7 +2018,7 @@
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.34 · ' +
+        'PRISMA 0.9.35 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +

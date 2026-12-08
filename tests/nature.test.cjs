@@ -33,6 +33,16 @@ for(const id of [1,17,19]){
  assert.equal(a.blocks[V.idx(8,71,8)],0,'decor is not a saved block');
  assert.equal(cover(id,true).plants.length,0,'no vegetation under water');
 }
+// Multiple seeds exercise shrub, fern and flower geometry, not just the default seed.
+for(const id of [1,17,19])for(let seed=1;seed<=16;seed++){
+ const a=cover(id,false,seed),b=cover(id,false,seed);
+ assert.deepEqual(a.plants,b.plants);
+ for(let i=0;i<a.plants.length;i+=6){
+   assert(a.plants[i]>=0&&a.plants[i]<=16&&a.plants[i+2]>=0&&a.plants[i+2]<=16);
+   assert(a.plants[i+1]>=71&&a.plants[i+1]<72);
+ }
+ assert(a.plants.length/6<=256*30);
+}
 assert.equal(cover(4).plants.length,0,'no grass on sand');
 assert.equal(cover(32).plants.length,0,'no grass on ice');
 assert.equal(cover(33).plants.length,0,'no grass on ash');

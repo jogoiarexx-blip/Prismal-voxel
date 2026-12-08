@@ -48,14 +48,14 @@ const View = (() => {
     return { ...basis({ yaw, pitch }), eye: pos, third: true };
   }
   const common =
-    'uniform vec3 eye,R,U,F; uniform vec2 proj; uniform float time,day,light,quality,mist,beacon,immersed; uniform vec3 sky,solarDir; uniform float terrainLOD; ';
+    'uniform vec3 eye,R,U,F; uniform vec2 proj; uniform float time,day,light,quality,mist,beacon,immersed; uniform vec3 sky,solarDir; uniform float terrainLOD,waterDepth; uniform vec4 weather; ';
   const vs =
     `attribute vec3 pos;attribute float id,face,ao;varying vec3 w;varying float mat,side,amb,deep;` +
     common +
     `
  void main(){w=pos;vec3 p=pos;if((id==6.||id==18.||id>=80.&&id<=82.)&&quality>0.){
  float wind=terrainLOD>.5?1.-smoothstep(36.,60.,length(pos-eye)):1.;
- if(wind>0.)p.x+=(id>=80.?.045:.018)*sin(time*1.6+p.z*.5+p.x*.37)*wind;
+ if(wind>0.)p.x+=(id>=80.?.045:.018)*sin(time*(1.6+weather.x*.8)+p.z*.5+p.x*.37)*wind*(1.+weather.x*.45);
  }
  vec3 d=p-eye;float z=dot(d,F);gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.12,z);mat=id;side=face;amb=ao;deep=z;}`;
   const fs =
@@ -72,16 +72,55 @@ const View = (() => {
       .join('') +
     `return vec3(.7);}
  void main(){float m=floor(mat+.5),f=floor(side+.5);vec2 uv=f<2.?w.zy:(f<4.?w.xz:w.xy);vec2 px=floor(uv*12.);float pix=rnd(px),large=rnd(floor(uv*3.)),cell=rnd(floor(uv+.0001));
- vec3 col=color(m);float pat=(pix-.5)*.105+(large-.5)*.105+(cell-.5)*.06;float alpha=1.;
- if(m==1.||m==17.){if(f!=2.&&(f==3.||fract(w.y)<.77+.12*rnd(vec2(floor(uv.x*6.),floor(w.y)))))col=color(2.);}
+ vec3 col=color(m);float pat=(pix-.5)*.105+(large-.5)*.105+(cell-.5)*.06;float alpha=1.;float surfaceAO=amb;float mineralGlow=0.;
+ // Natural materials use world-space coordinates, continuous across greedy quads.
+ if(m==1.||m==17.){
+   float tintField=smoothstep(.14,.86,large);
+   vec3 grassDark=m==1.?vec3(.37,.48,.19):vec3(.22,.39,.28);
+   vec3 grassLight=m==1.?vec3(.62,.70,.32):vec3(.42,.61,.46);
+   vec3 grass=mix(grassDark,grassLight,tintField);
+   float grassEdge=.76+.13*rnd(vec2(floor(uv.x*6.),floor(w.y)));
+   if(f==2.)col=grass*(.94+.12*cell);
+   else if(f==3.)col=color(2.);
+   else{
+     col=mix(color(2.)*(.89+.19*large),grass,step(grassEdge,fract(w.y)));
+     col*=1.-.12*(1.-smoothstep(.025,.12,abs(fract(w.y)-grassEdge)));
+   }
+   pat*=.62;
+ }
+ if(m==2.){
+   col=mix(vec3(.36,.235,.14),vec3(.66,.47,.28),smoothstep(.10,.90,large));
+   col*=.94+.12*cell;
+   pat*=.68;
+ }
+ if(m==3.){
+   // Angular mineral strata, not a repeated outline around each block.
+   float strata=fract((uv.y+floor(uv.x*2.)*.075)*2.4+(large-.5)*.18);
+   float fissure=1.-smoothstep(.025,.12,strata);
+   col=mix(vec3(.41,.43,.43),vec3(.66,.64,.58),large);
+   col*=1.-.18*fissure;
+   // Cooler strata below the surface, with a small rust tint in exposed fissures.
+   float cavern=1.-smoothstep(.46,.82,amb);
+   col=mix(col,col*vec3(.82,.92,1.06),cavern*.48);
+   if(quality>0.)col=mix(col,vec3(.50,.36,.25),fissure*smoothstep(.75,.96,cell)*.20);
+   pat*=.77;
+ }
  // Botanical surfaces retain their original block IDs and atlas-free batching.
  if(m==5.||m==27.){
    if(f==2.||f==3.){
      vec2 q=abs(fract(uv)-.5);float rings=max(q.x,q.y);
-     col*=.91+.23*smoothstep(.25,.48,rings)+.12*sin(rings*65.);
+     col*=.92+.20*smoothstep(.25,.48,rings)+.11*sin(rings*65.);
+     col=mix(col,col*.63,smoothstep(.40,.49,rings));
    }else{
      float bark=rnd(vec2(floor(uv.x*13.),floor(uv.y*1.8)));
-     col*=.77+.40*bark;pat*=.62;
+     col*=.79+.35*bark;pat*=.60;
+     if(quality>0.){
+       float seam=1.-smoothstep(.035,.12,fract(uv.x*5.+(large-.5)*.18));
+       col*=1.-.16*seam;
+       vec2 knotUV=fract(uv*vec2(1.,.5))-.5;
+       float knot=max(abs(knotUV.x)*1.8,abs(knotUV.y));
+       col*=1.-.16*(1.-smoothstep(.035,.16,knot))*step(.76,cell);
+     }
    }
  }
  if(m==6.||m==18.){
@@ -89,21 +128,50 @@ const View = (() => {
    vec3 shadeLeaf=m==6.?vec3(.20,.39,.14):vec3(.14,.33,.29);
    vec3 tipLeaf=m==6.?vec3(.47,.66,.22):vec3(.29,.55,.43);
    col=mix(shadeLeaf,tipLeaf,smoothstep(.19,.83,cluster));
+   // Stable canopy tint across all faces of the same leaf block.
+   vec3 inward=f==0.?vec3(-.01,0.,0.):f==1.?vec3(.01,0.,0.):f==2.?vec3(0.,-.01,0.):f==3.?vec3(0.,.01,0.):f==4.?vec3(0.,0.,-.01):vec3(0.,0.,.01);
+   vec3 leafCell=floor(w+inward);
+   float canopy=rnd(leafCell.xz+vec2(leafCell.y*13.7,leafCell.y*3.1));
+   col*=.86+.28*canopy;
    col*=.91+.16*pix;pat*=.52;
+   if(quality>0.){
+     float leafEdge=smoothstep(.48,.85,cluster);
+     col+=leafEdge*vec3(.045,.058,.018)*(f==2.?1.:.6);
+     col*=.95+.10*cell;
+     vec2 leafUV=abs(fract(uv*4.)-.5);
+     float vein=1.-smoothstep(.025,.09,abs(leafUV.x-leafUV.y*.68));
+     col+=vec3(.038,.047,.012)*vein*smoothstep(.24,.80,cluster);
+   }
  }
- if(m==19.){col=mix(vec3(.19,.31,.19),color(19.)*1.14,smoothstep(.20,.80,large));pat*=.7;}
- if(m==4.){col*=.95+.07*sin(uv.x*17.+uv.y*8.);pat*=.43;}
+ if(m==19.){
+   col=mix(vec3(.17,.30,.18),vec3(.44,.60,.31),smoothstep(.20,.80,large));
+   col*=.92+.16*cell;pat*=.56;
+ }
+ if(m==4.){
+   float ripple=sin(uv.x*12.+uv.y*6.+(large-.5)*1.4);
+   col=mix(vec3(.66,.54,.34),vec3(.89,.81,.59),.48+.16*ripple+.22*cell);
+   pat*=.35;
+ }
  if(m==32.){
    float vein=abs(fract(uv.x*2.+uv.y*.75+(large-.5)*.15)-.5);
-   col=mix(color(32.)*.82,vec3(.83,.95,.98),1.-smoothstep(.025,.12,vein));pat*=.36;
+   col=mix(vec3(.38,.66,.76),vec3(.83,.95,.98),1.-smoothstep(.025,.12,vein));
+   col*=.89+.19*large;pat*=.28;
  }
- if(m==33.){col=mix(color(33.)*.71,color(33.)*1.24,large);pat*=.74;}
+ if(m==33.){
+   col=mix(vec3(.23,.24,.29),vec3(.47,.46,.49),large);
+   col=mix(col,vec3(.52,.39,.30),smoothstep(.78,.96,cell)*.28);pat*=.64;
+ }
  if(m==8.||m==12.||m==15.||m==49.||m==50.||m==51.||m==52.||m==53.||m==55.||m==57.||m==58.||m==59.||m==60.||m==61.||m==62.||m==63.||m==64.||m==68.||m==77.||m==78.||m==79.){if(fract(uv.y*3.)<.08||fract(uv.x+floor(uv.y*3.)*.37)<.035)col*=.6;if(m==12.&&f==2.&&min(fract(uv.x*3.),fract(uv.y*3.))<.12)col*=.59;if(m==15.&&f!=2.&&fract(w.y)>.46&&fract(w.y)<.61)col*=.5;}
  // Handcrafted stations share the original palette but have distinct grain,
  // fine seams and hardware highlights, with no texture downloads.
  if(m==8.||m==68.||m==12.||m==83.||m==84.){
-   float grain=sin(uv.x*32.+sin(uv.y*7.)*.9);
-   col*=.965+.035*grain;
+   // Reuse the existing palette and shared world-space noise for all timber.
+   vec2 plankUV=uv*vec2(1.,3.);
+   float row=floor(plankUV.y);
+   float grain=quality>0.?sin(uv.x*32.+sin(uv.y*7.)*.9):pix*2.-1.;
+   float board=rnd(vec2(floor(plankUV.x+row*.37),row));
+   col*=.88+.19*board+.035*grain;
+   col*=mix(.73,1.,smoothstep(.015,.075,fract(plankUV.y)));
    if(m==12.&&f==2.&&fract(uv.x*4.)<.035)col*=.74;
    if(m==83.&&f==5.&&abs(fract(uv.x*2.)-.5)<.025)col*=.70;
    if(m==84.&&f!=2.&&fract(uv.x*4.)<.04)col*=.78;
@@ -115,33 +183,86 @@ const View = (() => {
    float oreSeed=rnd(oreCell+vec2(m*.23,m*.61));
    float edge=m==11.?q.x+q.y*.66:max(q.x,q.y);
    float mask=step(.59,oreSeed)*(1.-smoothstep(.23,.39,edge));
-   vec3 mineral=m==9.?vec3(.18,.20,.21):m==10.?vec3(.78,.43,.23):m==34.?vec3(.66,.60,.51):vec3(.67,.43,.91);
+   vec3 mineral=m==9.?vec3(.12,.15,.17):m==10.?vec3(.81,.43,.21):m==34.?vec3(.68,.65,.57):vec3(.62,.35,.94);
    float facet=fract((fract(oreUV.x)+fract(oreUV.y))*2.);
    mineral*=.80+.35*facet;
+   if(quality>0.){
+     float glint=step(.73,facet)*step(.58,pix);
+     if(m==10.)mineral=mix(mineral,vec3(.94,.66,.38),glint*.48);
+     if(m==34.)mineral=mix(mineral,vec3(.86,.85,.78),glint*.50);
+     if(m==11.)mineral=mix(mineral,vec3(.87,.69,1.),glint*.70);
+   }
+   if(m==11.)mineralGlow=mask*(.65+.35*facet);
    col=mix(color(3.)*(.90+.14*large),mineral,mask);pat*=.60;
  }
  if(m==14.&&f==4.&&fract(w.x)>.18&&fract(w.x)<.82&&fract(w.y)>.25&&fract(w.y)<.6)col*=.32;
  if(m==20.||m==26.){if(fract(uv.y*2.)<.08||fract(uv.x+floor(uv.y*2.)*.5)<.05)col*=.65;}
- if(m==16.||m==56.){alpha=.28;if(min(fract(uv.x),fract(uv.y))<.045)alpha=.7;}
+ if(m==16.||m==56.){
+   // Same transparent material for windows, doors and standalone glass.
+   float border=min(min(fract(uv.x),1.-fract(uv.x)),min(fract(uv.y),1.-fract(uv.y)));
+   float grazing=1.-clamp(abs(dot(normalize(eye-w),f<2.?vec3(1.,0.,0.):f<4.?vec3(0.,1.,0.):vec3(0.,0.,1.))),0.,1.);
+   alpha=.20+.18*grazing;
+   col=mix(color(m),sky,.24+.25*grazing);
+   if(border<.045){alpha=max(alpha,.62);col*=1.10;}
+   if(quality>0.){
+     float streak=abs(fract(uv.x*.9+uv.y*.55)-.5);
+     col=mix(col,vec3(.86,.95,.96),.22*(1.-smoothstep(.02,.065,streak)));
+   }
+   pat*=.15;
+ }
  if(m==7.){
+   // Existing AO float carries depth and four shoreline directions on water tops.
+   float code=f==2.?floor(amb-.1):0.;
+   surfaceAO=amb-code;
+   float depthBand=f==2.?mod(code,4.):2.;
+   float banks=floor(code/4.);
+   vec2 q=fract(w.xz);
+   float edge=1.;
+   if(mod(banks,2.)>=1.)edge=min(edge,1.-q.x);
+   if(mod(floor(banks/2.),2.)>=1.)edge=min(edge,q.x);
+   if(mod(floor(banks/4.),2.)>=1.)edge=min(edge,1.-q.y);
+   if(mod(floor(banks/8.),2.)>=1.)edge=min(edge,q.y);
    vec3 V=normalize(eye-w);
    vec3 N=vec3(0.,1.,0.);
    float wave=0.;
    float waveDetail=terrainLOD>.5?1.-smoothstep(36.,60.,length(eye-w)):1.;
    if(quality>0.&&waveDetail>0.){
-     wave=(sin(w.x*1.8+w.z*.7+time*1.35)+sin(w.z*2.7+time*1.1))*waveDetail;
-     N=normalize(vec3(.065*cos(w.x*1.8+time*1.35)*waveDetail,1.,.075*cos(w.z*2.7+time*1.1)*waveDetail));
+     float a=w.x*1.8+w.z*.7+time*1.35;
+     float b=w.z*2.7-w.x*.42+time*1.1;
+     wave=(sin(a)+sin(b))*waveDetail;
+     N=normalize(vec3((.055*cos(a)-.023*cos(b))*waveDetail,1.,(.022*cos(a)+.075*cos(b))*waveDetail));
    }
+   if(f!=2.)N=f==0.?vec3(1.,0.,0.):f==1.?vec3(-1.,0.,0.):f==3.?vec3(0.,-1.,0.):f==4.?vec3(0.,0.,1.):vec3(0.,0.,-1.);
+   if(dot(N,V)<0.)N=-N;
    float fres=pow(1.-clamp(dot(N,V),0.,1.),3.);
    vec3 reflection=reflect(-V,N);
    vec3 reflectedSky=mix(sky,mix(vec3(.028,.065,.15),vec3(.28,.56,.79),light),clamp(reflection.y,0.,1.));
-   float glint=quality>0.?pow(max(0.,dot(reflect(-solarDir,N),V)),45.)*max(0.,solarDir.y):0.;
-   col=mix(mix(vec3(.035,.16,.23),vec3(.055,.40,.43),light),reflectedSky,.24+fres*.70);
-   col+=vec3(1.,.78,.42)*glint*.9+max(0.,wave-1.72)*vec3(.13,.22,.21)*light;
-   pat*=.10;alpha=.48+.44*fres;
+   float glint=quality>0.?pow(max(0.,dot(reflect(-solarDir,N),V)),32.)*max(0.,solarDir.y):0.;
+   float depthMix=depthBand/3.;
+   vec3 shallow=mix(vec3(.045,.18,.21),vec3(.12,.56,.48),light);
+   vec3 deepWater=mix(vec3(.018,.065,.12),vec3(.035,.23,.36),light);
+   col=mix(mix(shallow,deepWater,depthMix),reflectedSky,.17+fres*.73);
+   float foam=0.;
+   if(f==2.&&banks>0.){
+     float width=.09+.035*large;
+     if(quality>0.)width+=.025*wave;
+     foam=(1.-smoothstep(width*.5,width+.035,edge))*(.62+.38*pix);
+   }
+   col+=vec3(1.,.78,.42)*glint*.80+max(0.,wave-1.65)*vec3(.12,.19,.18)*light;
+   col=mix(col,vec3(.67,.82,.78),foam*(.35+.55*light));
+   pat*=.07;alpha=clamp(.28+.25*depthMix+.42*fres+.30*foam,.28,.97);
  }
- if(m==80.){col=mix(vec3(.25,.43,.18),vec3(.45,.64,.28),large);pat*=.45;}
- if(m==81.||m==82.){col=mix(color(m)*.85,color(m)*1.15,pix);pat*=.3;}
+ if(m==80.){
+   col=mix(vec3(.24,.41,.16),vec3(.50,.66,.27),large);
+   col*=.91+.15*cell;pat*=.40;
+ }
+ if(m==81.||m==82.){
+   vec3 flowerBase=color(m);
+   float variant=rnd(floor(w.xz));
+   if(m==81.)flowerBase=mix(flowerBase,variant>.5?vec3(.95,.52,.26):vec3(.98,.82,.53),.55);
+   else flowerBase=mix(flowerBase,variant>.5?vec3(.63,.56,.88):vec3(.60,.91,.79),.55);
+   col=mix(flowerBase*.77,flowerBase*1.18,smoothstep(.12,.85,pix));pat*=.25;
+ }
  if(m==31.){vec2 tile=abs(fract(uv)-.5);float ring=abs(tile.x+tile.y-.29);col=mix(color(31.),vec3(.84,.62,.29),1.-smoothstep(.022,.045,ring));}
  if(m==28.||m==29.||m==30.){
    vec2 t=abs(fract(uv)-.5);float diamond=t.x+t.y;
@@ -153,7 +274,12 @@ const View = (() => {
 
  if(m>=38.&&m<=40.&&f==2.){float row=step(.48,fract(w.x*4.));col=mix(color(38.),color(m)*1.17,row);}
  if(m==46.&&f==2.)col=fract(w.z)>.68?vec3(.91,.84,.65):vec3(.59,.28,.23);
- if(m==36.){col=mix(vec3(.16,.43,.32),vec3(.50,.96,.68),smoothstep(.25,.8,large));pat*=.4;}
+ if(m==36.){
+   float spots=smoothstep(.64,.88,rnd(floor(uv*7.)));
+   col=mix(vec3(.12,.32,.27),vec3(.38,.82,.59),smoothstep(.18,.83,large));
+   col=mix(col,vec3(.69,.98,.80),spots*.70);
+   mineralGlow=.36+.64*spots;pat*=.28;
+ }
  if(m==48.||m==66.||m==69.||m==70.||m==71.||m==72.||m==74.){
    if(fract(uv.y*3.)<.07 || fract(uv.x*2.+floor(uv.y*3.)*.5)<.045)col*=.7;
  }
@@ -168,6 +294,7 @@ const View = (() => {
    col*=.77+.29*ridge+.07*rnd(vec2(floor(tileUV.x+row*.5),row));
    col*=mix(.66,1.,lip)*mix(.77,1.,smoothstep(.018,.07,edge));
    col+=vec3(.075,.035,.014)*smoothstep(.80,.96,tileY);
+   col*=.94+.12*large;
    pat*=.58;
  }
  if(m==66.){
@@ -180,8 +307,38 @@ const View = (() => {
    pat*=.65;
  }
  if(m==75.){
-   col*=.98+.025*sin(uv.x*10.+sin(uv.y*5.));
-   pat*=.23;
+   col*=.94+.10*large;
+   if(quality>0.)col*=.985+.015*sin(uv.x*10.+sin(uv.y*5.));
+   pat*=.25;
+ }
+ // Shared fabric treatment for cushions, blankets and carpets, using existing
+ // materials rather than separate textures for each piece of furniture.
+ if(m==87.||m==88.||m==115.||m==123.){
+   float stitch=step(.5,fract(uv.x*12.))*step(.5,fract(uv.y*12.));
+   col*=.90+.12*large+.035*stitch;
+   if(m==88.&&f==2.){
+     vec2 q=abs(fract(uv*2.)-.5);
+     float border=abs(max(q.x,q.y)-.41);
+     col=mix(col,col*.70,1.-smoothstep(.015,.055,border));
+   }
+   pat*=.35;
+ }
+ if(m==48.||m==20.){
+   vec2 masonry=uv*vec2(2.,3.);
+   float row=floor(masonry.y);
+   vec2 tile=fract(masonry+vec2(row*.5,0.));
+   float edge=min(min(tile.x,1.-tile.x),min(tile.y,1.-tile.y));
+   vec3 stone=color(m)*(.83+.29*rnd(vec2(floor(masonry.x+row*.5),row)));
+   col=mix(vec3(.36,.37,.35),stone,smoothstep(.025,.072,edge));
+   pat*=.48;
+ }
+ if(m==57.||m==58.||m==59.||m==60.||m==61.||m==62.||m==63.||m==64.){
+   col*=.91+.16*large;
+   pat*=.44;
+ }
+ if(m==76.){
+   col=mix(col*.72,col*1.20,smoothstep(.22,.85,large));
+   pat*=.22;
  }
  if(m==91.){
    if(f==2.||f==3.){
@@ -199,6 +356,8 @@ const View = (() => {
    float edge=min(min(tile.x,1.-tile.x),min(tile.y,1.-tile.y));
    col=color(74.)*(.89+.16*rnd(floor(uv*2.)));
    col*=mix(.62,1.,smoothstep(.018,.08,edge));
+   col*=.94+.09*large;
+   pat*=.50;
  }
  if(m==73.){if(fract(uv.x*5.)<.05)col*=.7;pat*=.7;}
  if(m==67.){col=mix(col,vec3(1.,.82,.43),.36);pat*=.3;}
@@ -223,12 +382,22 @@ const View = (() => {
 
  col+=pat;
  vec3 normal=f==0.?vec3(1.,0.,0.):f==1.?vec3(-1.,0.,0.):f==2.?vec3(0.,1.,0.):f==3.?vec3(0.,-1.,0.):f==4.?vec3(0.,0.,1.):vec3(0.,0.,-1.);
- float direct=max(0.,dot(normal,solarDir))*max(0.,solarDir.y);
- float shade=f==2.?1.0:(f==3.?.62:.80);
- // Roof shading is baked into the same AO attribute as terrain shade.
- vec3 lighting=mix(vec3(.23,.29,.46),vec3(.79,.83,.80),light)*shade*amb;
- lighting+=vec3(.34,.26,.16)*direct*amb;
- float torch=0.;
+ // Broad skylight and warm directional sun; existing baked roof AO
+ // suppresses direct sunlight in interiors without a shadow-map pass.
+ float sunHeight=max(0.,solarDir.y);
+ float daylight=smoothstep(-.10,.30,solarDir.y);
+ float golden=1.-smoothstep(.08,.50,sunHeight);
+ float shade=f==2.?1.0:(f==3.?.61:.80);
+ vec3 nightSky=vec3(.20,.27,.43);
+ vec3 daySky=mix(vec3(.66,.65,.77),vec3(.80,.85,.88),daylight);
+ vec3 lighting=mix(nightSky,daySky,light)*shade*surfaceAO*(1.-weather.y*.23);
+ lighting+=vec3(.24,.28,.34)*weather.z*surfaceAO;
+ float direct=max(0.,dot(normal,solarDir))*smoothstep(0.,.22,sunHeight)*(.45+.55*sunHeight);
+ float exposure=smoothstep(.48,.92,surfaceAO);
+ vec3 sunColor=mix(vec3(.32,.30,.23),vec3(.48,.25,.095),golden);
+ lighting+=sunColor*direct*exposure*(1.-weather.y*.78);
+ // Accumulate colored point lights in the existing bounded eight-light loop.
+ vec3 torch=vec3(0.);
  for(int i=0;i<8;i++){
    if(float(i)<numLamps){
      vec3 toLamp=lamps[i].xyz-w;
@@ -237,17 +406,43 @@ const View = (() => {
        float dist=sqrt(d2);
        float falloff=max(0.,1.-dist/8.);
        float facing=.35+.65*max(0.,dot(normal,toLamp/max(dist,.01)));
-       torch+=falloff*falloff*facing*lamps[i].w;
+       float kind=floor(lamps[i].w*.5);
+       float flicker=lamps[i].w-kind*2.;
+       vec3 lampColor=kind<.5?vec3(1.28,.83,.43):
+         kind<1.5?vec3(.42,1.08,1.04):
+         kind<2.5?vec3(1.15,.94,.63):vec3(1.32,.52,.19);
+       torch+=falloff*falloff*facing*flicker*lampColor;
      }
    }
  }
- lighting+=min(torch,1.2)*vec3(1.28,.83,.43);
- if(m==25.||m==13.||m==29.||m==30.||m==67.||m==110.||m==111.||m==136.)lighting=max(lighting,vec3(1.12,1.02,.80));
- col*=lighting;
- if(m==36.)col+=vec3(.035,.13,.08)*(1.-light*.5);
+ lighting+=min(torch,vec3(1.55,1.35,1.25));
+ vec3 emission=vec3(0.);
+ if(m==25.||m==13.||m==67.||m==136.||(m>=93.&&m<=96.)){
+   lighting=max(lighting,vec3(1.05,.92,.66));
+   emission=vec3(.095,.045,.009);
+ }
+ if(m==29.||m==30.||m==111.){
+   lighting=max(lighting,vec3(.80,1.08,1.02));
+   emission=vec3(.018,.12,.095);
+ }
+ if(m==110.)lighting=max(lighting,vec3(1.12,1.02,.80));
+ col=col*lighting+emission;
+ if(m==11.)col+=vec3(.20,.085,.38)*mineralGlow*(1.-.48*light);
+ if(m==36.)col+=vec3(.035,.24,.13)*mineralGlow*(1.-.38*light);
+ // Gentle highlight rolloff, keeping normal daylight and material detail.
+ col=max(col,vec3(0.));
+ col=col/(1.+max(col-vec3(.86),vec3(0.))*.55);
  float horizon=1.-clamp(abs(normalize(w-eye).y)*2.,0.,1.);
  col+=.018*horizon*vec3(.88,.72,.47)*light;
- if(immersed>.5)col=mix(col,sky,.22);float fog=immersed>.5?smoothstep(2.,20.,deep):smoothstep(36.-mist*12.,133.-mist*22.,deep);gl_FragColor=vec4(mix(col,sky,fog*.94),alpha);}`;
+ if(immersed>.5){
+   if(m!=7.&&quality>0.&&light>.1&&waterDepth<8.&&deep<20.){
+     float caustic=pow(abs(sin(w.x*2.4+w.z*1.8+time*.85)*sin(w.z*2.1-w.x*.9-time*.65)),6.);
+     col+=vec3(.12,.23,.17)*caustic*light*surfaceAO*(1.-smoothstep(1.,8.,waterDepth))*(1.-smoothstep(8.,20.,deep));
+   }
+   col=mix(col,sky,.12+.17*smoothstep(0.,10.,waterDepth));
+ }
+ float fog=immersed>.5?smoothstep(1.5,mix(24.,13.,smoothstep(0.,12.,waterDepth)),deep):smoothstep(36.-mist*12.-weather.w*10.,133.-mist*22.-weather.w*40.,deep);
+ gl_FragColor=vec4(mix(col,sky,fog*.94),alpha);}`;
   const skyV =
     'attribute vec2 point;varying vec2 uv;void main(){uv=point;gl_Position=vec4(point,.9999,1.);}';
   const skyF =
@@ -256,8 +451,8 @@ const View = (() => {
     `
  float noise2(vec2 p){return fract(sin(dot(p,vec2(11.27,71.81)))*4375.53);}
  void main(){vec3 d=normalize(F+R*uv.x/proj.x+U*uv.y/proj.y);vec3 c=mix(sky,mix(vec3(.024,.042,.112),vec3(.34,.64,.82),light),smoothstep(0.,.82,d.y));
- vec3 sun=solarDir;float sunD=length(d-sun);c+=vec3(.50,.32,.14)*exp(-sunD*9.)*light;
- if(max(abs(dot(d-sun,normalize(cross(sun,vec3(0.,1.,0.))))),abs(dot(d-sun,normalize(cross(sun,cross(sun,vec3(0.,1.,0.)))))))<.049&&dot(d,sun)>.96)c=vec3(1.,.9,.64);
+ vec3 sun=solarDir;float sunD=length(d-sun);c+=vec3(.50,.32,.14)*exp(-sunD*9.)*light*(1.-weather.y*.85);
+ if(max(abs(dot(d-sun,normalize(cross(sun,vec3(0.,1.,0.))))),abs(dot(d-sun,normalize(cross(sun,cross(sun,vec3(0.,1.,0.)))))))<.049&&dot(d,sun)>.96)c=mix(vec3(1.,.9,.64),c,weather.y);
  float twilight=(1.-smoothstep(.04,.42,abs(sun.y)))*exp(-abs(d.y)*5.);
  c+=vec3(.24,.085,.026)*twilight;
  float moonDist=distance(d,-sun);
@@ -268,14 +463,14 @@ const View = (() => {
  if(d.y>.07){
    vec2 stars=floor(d.xz*360./(d.y+.4));
    float star=noise2(stars);
-   if(star>.997)c+=vec3(.68,.79,1.)*smoothstep(.997,1.,star)*(1.-smoothstep(.04,.46,light));
+   if(star>.997)c+=vec3(.68,.79,1.)*smoothstep(.997,1.,star)*(1.-smoothstep(.04,.46,light))*(1.-weather.y);
  }
- if(d.y>.055&&quality>0.){
+ if(d.y>.055&&(quality>0.||weather.y>.25)){
    vec2 p=d.xz/(d.y+.025)*3.2+vec2(time*.008,0.);
    vec2 k=floor(p*vec2(1.5,3.))/vec2(1.5,3.);
    float n=sin(k.x*.46)+sin(k.y*.99)+sin(k.x*.81+k.y*.3);
-   float clouds=smoothstep(1.48,2.02,n)*smoothstep(.055,.30,d.y);
-   vec3 cloudColor=mix(vec3(.105,.15,.24),vec3(.94,.91,.84),light);
+   float clouds=smoothstep(1.48-weather.y*1.6,2.02-weather.y*1.4,n)*smoothstep(.055,.30,d.y);
+   vec3 cloudColor=mix(mix(vec3(.105,.15,.24),vec3(.94,.91,.84),light),vec3(.27,.32,.40)*(.35+.65*light),weather.y);
    c=mix(c,cloudColor,clouds*.72);
    if(quality>1.){
      float highCloud=sin(p.x*.23+p.y*.55)+sin(p.y*.61-p.x*.14);
@@ -286,12 +481,14 @@ const View = (() => {
  float ridge=.045+.022*sin(az*13.)+.018*sin(az*27.)+.009*sin(az*63.);
  if(d.y<ridge&&d.y>-.20)c=mix(c,vec3(.25,.35,.42)*(.4+.6*light),.34);
  if(beacon>.0 && d.y>.03){float band=exp(-abs(d.y-(.34+.12*sin(az*3.+time*.07)))*10.);c+=vec3(.085,.44,.34)*band*beacon;}
+ c=mix(c,sky,weather.y*.36)+vec3(.20,.24,.31)*weather.z;
  gl_FragColor=vec4(immersed>.5?sky:c,1.);}`;
   const lineV =
     'attribute vec3 pos;' +
     common +
     'void main(){vec3 d=pos-eye;float z=dot(d,F);gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.122,z);}';
   const lineF = 'precision mediump float;void main(){gl_FragColor=vec4(1.,.94,.64,.92);}';
+  const rainF = 'precision mediump float;uniform vec4 weather;uniform float light;void main(){gl_FragColor=vec4(.58,.72,.83,(.12+.24*light)*weather.x);}';
   function makeProgram(gl, vs, fs) {
     function comp(src, type) {
       let sh = gl.createShader(type);
@@ -323,13 +520,82 @@ const View = (() => {
       'light',
       'sky',
       'quality',
-      'mist', 'immersed',
+      'mist', 'immersed', 'waterDepth',
       'beacon',
       'lamps',
-      'numLamps', 'solarDir', 'terrainLOD',
+      'numLamps', 'solarDir', 'terrainLOD', 'weather',
     ])
       u[n] = gl.getUniformLocation(prog, n === 'lamps' ? 'lamps[0]' : n);
     return { prog, a, u };
+  }
+  // Cosmetic weather is deterministic from the existing world seed and elapsed
+  // time. Smoothly blend between weather cells; no save-format migration.
+  function weatherAt(g,settings) {
+    if(settings.weatherEffects===false)return [0,0,0,0];
+    const time=Number.isFinite(g.elapsed)?Math.max(0,g.elapsed):0,seed=g.seed||0;
+    const period=150,index=Math.floor(time/period),f=time/period-index;
+    const smooth=f*f*(3-2*f);
+    const sample=i=>{
+      const r=Voxel.hash(i,17,seed^3981);
+      return r<.49?[0,.08]:r<.72?[0,.58]:r<.91?[.68,.88]:[1,1];
+    };
+    const a=sample(index),b=sample(index+1);
+    let rain=a[0]+(b[0]-a[0])*smooth,cloud=a[1]+(b[1]-a[1])*smooth;
+    // Arid regions have less rain; swamp and mist forests have denser haze.
+    if(g.region==='Planícies de Cinza')rain*=.45;
+    let haze=Math.min(1,rain*.62+cloud*.21+(g.misty?.18:0)+(g.region==='Pântano Luminescente'?.24:0));
+    let flash=0;
+    if(settings.motion!==false&&rain>.82){
+      const cycle=Math.floor(time/19),phase=time-cycle*19;
+      const center=4+Voxel.hash(cycle,71,seed^3982)*10;
+      flash=Math.max(0,1-Math.abs(phase-center)/.65)*.42;
+    }
+    return [rain,cloud,flash,haze];
+  }
+  // Cache roof height per loaded chunk/revision. Edits mutate voxel arrays,
+  // so a changed revision invalidates the corresponding cached columns.
+  function rainRoof(g,x,z,cache) {
+    const k=Voxel.key(x>>4,z>>4),chunk=g.chunks?.get(k);
+    if(!chunk||!cache){
+      for(let y=Voxel.H-1;y>=0;y--)if(Voxel.blocks[g.get(x,y,z)]?.solid)return y;
+      return -1;
+    }
+    const rev=g.revs?.get(k)||0;
+    let entry=cache.get(chunk);
+    if(!entry||entry.rev!==rev){
+      entry={rev,heights:new Int16Array(256).fill(-2)};
+      cache.set(chunk,entry);
+    }
+    const i=(z&15)*16+(x&15);
+    let roof=entry.heights[i];
+    if(roof===-2){
+      roof=-1;
+      for(let y=Voxel.H-1;y>=0;y--)if(Voxel.blocks[chunk.a[y*256+i]]?.solid){roof=y;break;}
+      entry.heights[i]=roof;
+    }
+    return roof;
+  }
+  function rainVertices(g,eye,quality,weather,out,roofCache) {
+    if(weather[0]<.07)return 0;
+    const x0=Math.floor(eye[0]),y0=Math.floor(eye[1]),z0=Math.floor(eye[2]);
+    // Do not draw rain around a sheltered camera or in an unloaded region.
+    if(g.get(x0,y0,z0,true)<0)return 0;
+    if(rainRoof(g,x0,z0,roofCache)>y0)return 0;
+    const count=Math.floor(([32,72,120][quality]||32)*weather[0]);
+    const t=g.elapsed||0,seed=g.seed||0,fract=v=>v-Math.floor(v);
+    const ax=Math.floor(eye[0]/4)*4,az=Math.floor(eye[2]/4)*4;
+    let n=0;
+    for(let i=0;i<count;i++){
+      const x=ax+(Voxel.hash(i,13,seed^21)-.5)*18;
+      const z=az+(Voxel.hash(i,29,seed^23)-.5)*18;
+      const y=eye[1]-3+fract(Voxel.hash(i,47,seed^25)-t*(.85+.22*weather[0]))*11;
+      const ix=Math.floor(x),iy=Math.floor(y),iz=Math.floor(z);
+      if(g.get(ix,iy,iz,true)!==0||g.get(Math.floor(x+.10),Math.floor(y+.64),iz,true)!==0)continue;
+      if(rainRoof(g,ix,iz,roofCache)>iy)continue;
+      out[n++]=x;out[n++]=y;out[n++]=z;
+      out[n++]=x+.10;out[n++]=y+.64;out[n++]=z;
+    }
+    return n;
   }
   function solarVector(day) {
     const angle=(day-.25)*6.283185, x=Math.cos(angle)*.72, y=Math.sin(angle), z=-.55;
@@ -340,7 +606,11 @@ const View = (() => {
     for(let i=0;i<lamps.length;i++){
       const v=lamps[i], j=i*4;
       out[j]=v[0];out[j+1]=v[1];out[j+2]=v[2];
-      out[j+3]=.97+.03*Math.sin(time*5+v[0]*1.3+v[2]*.7);
+      // Two-unit bands carry light type without extra uniforms/attributes.
+      const kind=v.block===29||v.block===30?1:v.block===13||v.block===67?2:v.block===136?3:0;
+      const phase=time*5+v[0]*1.3+v[2]*.7;
+      const flicker=kind===1?1:kind===2?.99+.01*Math.sin(phase):kind===3?.93+.07*Math.sin(phase):.97+.03*Math.sin(phase);
+      out[j+3]=kind*2+flicker;
     }
     return out.subarray(0,lamps.length*4);
   }
@@ -380,13 +650,20 @@ const View = (() => {
     const threshold=[18,25,34][quality]||34;
     return d2>=threshold**2 ? 1 : 0;
   }
-  function tint(g,underwater) {
+  function cameraWaterDepth(g,eye) {
+    const x=Math.floor(eye[0]),z=Math.floor(eye[2]),y=Math.floor(eye[1]);
+    let top=y;
+    while(top<y+13&&top<Voxel.H&&g.get(x,top,z)===7)top++;
+    return Math.max(0,Math.min(12,top-.1-eye[1]));
+  }
+  function tint(g,underwater,depth=0) {
     const sun = Math.sin((g.time - 0.25) * Math.PI * 2),
       l = Voxel.clip((sun + 0.4) / 0.76, 0, 1),
-      warm = 1 - Math.min(1, Math.abs(sun) * 2.5);
+      warm = Math.max(0,1-Math.abs(sun)*2.5),
+      dusk = warm*warm;
     return {
       l,
-      c: underwater ? [0.055,0.41,0.51] : [0.125 + 0.55 * l + warm * 0.14, 0.18 + 0.61 * l - warm * 0.08, 0.29 + 0.55 * l - warm * 0.19],
+      c: underwater ? [.025+.03*l,.12+.27*l-.005*depth,.21+.29*l-.006*depth] : [.125+.55*l+dusk*.20,.18+.61*l-dusk*.035,.29+.55*l-dusk*.13],
     };
   }
   function chunkVisible(cx, cz, h, eye, r, u, f, px, py, base = 0) {
@@ -410,7 +687,11 @@ const View = (() => {
       this.p = makeProgram(gl, vs, fs);
       this.skyP = makeProgram(gl, skyV, skyF);
       this.line = makeProgram(gl, lineV, lineF);
+      this.rainP = makeProgram(gl,lineV,rainF);
+      this.rainStaging = new Float32Array(120*6);
+      this.rainRoofCache = new WeakMap();
       this.meshes = new Map();
+      this.activeAttributes = new Set();
       this.meshBytes=0;
       this.meshUploads=0;
       this.meshUploadedBytes=0;
@@ -420,6 +701,7 @@ const View = (() => {
       this.entityStaging = new Float32Array(0);
       this.lampStaging = new Float32Array(32);
       this.outline = gl.createBuffer();
+      this.rainBuffer = gl.createBuffer();
       gl.enable(gl.DEPTH_TEST);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       this.type = 'WebGL';
@@ -433,6 +715,7 @@ const View = (() => {
     }
     releaseMesh(m) {
       if (!m) return;
+      this.clearAttributes();
       if (m.parts) {
         for (const part of m.parts.values()) this.releaseMesh(part);
       } else {
@@ -491,13 +774,23 @@ const View = (() => {
       }
     }
     reset() {
+      this.clearAttributes();
+      this.rainRoofCache = new WeakMap();
       for (let k of this.meshes.keys()) this.remove(k);
     }
     attr(loc, size, stride, off) {
       if (loc < 0) return;
       const g = this.gl;
-      g.enableVertexAttribArray(loc);
+      if(!this.activeAttributes.has(loc)) {
+        g.enableVertexAttribArray(loc);
+        this.activeAttributes.add(loc);
+      }
       g.vertexAttribPointer(loc, size, g.FLOAT, false, stride, off);
+    }
+    clearAttributes() {
+      if(!this.activeAttributes)return;
+      for(const loc of this.activeAttributes)this.gl.disableVertexAttribArray(loc);
+      this.activeAttributes.clear();
     }
     draw(g, settings, alpha = 1) {
       const gl = this.gl,
@@ -510,15 +803,21 @@ const View = (() => {
         c.height = he;
       }
       gl.viewport(0, 0, wi, he);
+      const weather=weatherAt(g,settings);
       const { r, u, f, eye, third } = camera(g, settings, alpha),
         underwater = g.get(...eye.map(Math.floor)) === 7,
-        { l, c: sky } = tint(g,underwater),
+        depth=underwater?cameraWaterDepth(g,eye):0,
+        { l, c: sky } = tint(g,underwater,depth),
         py = 1 / Math.tan((settings.fov * Math.PI) / 360),
         self = this;
+      if(!underwater)for(let i=0;i<3;i++)sky[i]=sky[i]*(1-weather[1]*.43)+[.28,.34,.41][i]*weather[1]*.43;
       const px = (py * he) / wi;
       const glow = g.lights(30).length ? 1 : 0;
       const sun=solarVector(g.time), animationTime=settings.motion ? g.elapsed : 0;
       function use(p) {
+        // Each program only enables attributes it actually reads. This avoids
+        // stale references to released terrain buffers after a mesh reset.
+        self.clearAttributes();
         gl.useProgram(p.prog);
         gl.uniform3fv(p.u.R, r);
         gl.uniform3fv(p.u.U, u);
@@ -533,6 +832,8 @@ const View = (() => {
         gl.uniform3fv(p.u.sky, sky);
         gl.uniform1f(p.u.quality, settings.quality); // motion freezes time independently
         gl.uniform1f(p.u.immersed,underwater?1:0);
+        gl.uniform1f(p.u.waterDepth,depth);
+        gl.uniform4fv(p.u.weather,weather);
         gl.uniform1f(p.u.mist, g.misty ? 1 : 0);
         gl.uniform1f(p.u.beacon, glow);
       }
@@ -866,6 +1167,20 @@ const View = (() => {
         for(const {mesh:m} of visible)geom(m.a,m.na);
         gl.depthMask(true);
         gl.disable(gl.BLEND);
+      }
+      // A single depth-tested line batch, only outdoors and when motion is enabled.
+      this.rainDrops=0;
+      if(!underwater&&settings.motion!==false&&weather[0]>.07){
+        const n=rainVertices(g,eye,settings.quality,weather,this.rainStaging,this.rainRoofCache);
+        if(n){
+          use(this.rainP);gl.bindBuffer(gl.ARRAY_BUFFER,this.rainBuffer);
+          gl.bufferData(gl.ARRAY_BUFFER,this.rainStaging.subarray(0,n),gl.DYNAMIC_DRAW);
+          this.attr(this.rainP.a.pos,3,0,0);
+          gl.enable(gl.BLEND);gl.depthMask(false);
+          gl.drawArrays(gl.LINES,0,n/3);
+          gl.depthMask(true);gl.disable(gl.BLEND);
+          this.calls++;this.rainDrops=n/6;
+        }
       }
       // Outline the aimed block and, when holding a construction piece, its destination.
       // Both reuse one tiny dynamic buffer; no persistent ghost mesh.

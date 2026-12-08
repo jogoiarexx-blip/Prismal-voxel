@@ -42,7 +42,86 @@ const server=http.createServer(async(req,res)=>{
           const error=renderer.gl.getError();
           if(error!==renderer.gl.NO_ERROR)throw Error('GL error '+error);
           if(!renderer.meshes.size||!renderer.meshBytes||renderer.calls<2)throw Error('No terrain rendered');
-          out.push({experimental,meshBytes:renderer.meshBytes,drawCalls:renderer.calls});
+          // Render an isolated pond with shallow/deep columns and a bank.
+          const cache=new Map();
+          for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)cache.set(Voxel.key(x,z),{a:new Uint8Array(Voxel.H*256),top:75});
+          const blocks=cache.get('0,0').a;
+          for(let x=0;x<16;x++)for(let z=0;z<16;z++){
+            blocks[Voxel.idx(x,60,z)]=3;
+            for(let y=61;y<= (x<4?61:67);y++)blocks[Voxel.idx(x,y,z)]=7;
+          }
+          const pond=Voxel.makeJob({cx:0,cz:0,seed:1,edits:{},sites:[],generator:5,rev:1,
+            ...(experimental?{sections:Array.from({length:Voxel.sectionCount},(_,i)=>i)}:{})},cache);
+          renderer.reset();renderer.install('0,0',pond);
+          session.chunks.set('0,0',{a:pond.a});
+          session.time=.5;session.p.x=8;session.p.z=8;session.p.y=68;session.p.pitch=-.7;
+          session.previousEye=session.eye();
+          for(const quality of [0,1,2]){
+            settings.quality=quality;renderer.draw(session,settings,1);
+            if(renderer.gl.getError()!==renderer.gl.NO_ERROR)throw Error('Water surface GL error');
+          }
+          session.p.y=62;session.previousEye=session.eye();renderer.draw(session,settings,1);
+          if(renderer.gl.getError()!==renderer.gl.NO_ERROR)throw Error('Underwater GL error');
+          // Compare actual rendered pixels of the same stone wall under two lamp types.
+          const roomCache=new Map();
+          for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)roomCache.set(Voxel.key(x,z),{a:new Uint8Array(Voxel.H*256),top:75});
+          const wall=roomCache.get('0,0').a;
+          for(let x=5;x<=10;x++)for(let y=64;y<=70;y++)wall[Voxel.idx(x,y,5)]=3;
+          const room=Voxel.makeJob({cx:0,cz:0,seed:1,edits:{},sites:[],generator:5,rev:2,
+            ...(experimental?{sections:Array.from({length:Voxel.sectionCount},(_,i)=>i)}:{})},roomCache);
+          renderer.reset();renderer.install('0,0',room);session.chunks.set('0,0',{a:room.a});
+          session.p.x=8;session.p.y=65;session.p.z=9;session.p.yaw=0;session.p.pitch=0;
+          session.previousEye=session.eye();session.time=0;session.hit=null;
+          settings.quality=1;settings.motion=false;settings.thirdPerson=false;
+          const lamp=[8,67,7];let active=[];
+          session.lights=block=>block==null?active:[];
+          const sample=()=>{
+            renderer.draw(session,settings,1);
+            const gl=renderer.gl,px=new Uint8Array(4);
+            gl.readPixels(Math.floor(renderer.canvas.width/2),Math.floor(renderer.canvas.height/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
+            if(gl.getError()!==gl.NO_ERROR)throw Error('Lighting GL error');
+            return Array.from(px);
+          };
+          const dark=sample();
+          lamp.block=25;active=[lamp];const warm=sample();
+          lamp.block=30;const cool=sample();
+          if(warm[0]<=dark[0]||cool[1]<=dark[1]||warm[0]<=cool[0]||cool[1]<=warm[1])
+            throw Error('Unexpected lamp colors: '+JSON.stringify({dark,warm,cool}));
+          // Force a storm from the deterministic timeline, then verify the
+          // real precipitation batch and the reduced-motion option.
+          let stormIndex=0;
+          while(stormIndex<1000&&Voxel.hash(stormIndex,17,session.seed^3981)<.91)stormIndex++;
+          if(stormIndex===1000)throw Error('Storm sample missing');
+          session.elapsed=stormIndex*150;session.region=null;session.misty=false;
+          session.p.x=8;session.p.y=72;session.p.z=8;session.previousEye=session.eye();
+          settings.motion=true;settings.weatherEffects=true;settings.quality=2;
+          renderer.draw(session,settings,1);
+          if(renderer.gl.getError()!==renderer.gl.NO_ERROR||renderer.rainDrops<=0||renderer.rainDrops>120)
+            throw Error('Rain rendering failed: '+renderer.rainDrops);
+          const rainDrops=renderer.rainDrops;
+          settings.motion=false;renderer.draw(session,settings,1);
+          if(renderer.rainDrops!==0||renderer.gl.getError()!==renderer.gl.NO_ERROR)throw Error('Reduced-motion rain failure');
+          settings.motion=true;settings.weatherEffects=false;renderer.draw(session,settings,1);
+          if(renderer.rainDrops!==0||renderer.gl.getError()!==renderer.gl.NO_ERROR)throw Error('Weather toggle failure');
+          // Furnished room: existing block IDs and shared opaque/glass batches.
+          const houseCache=new Map();
+          for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)houseCache.set(Voxel.key(x,z),{a:new Uint8Array(Voxel.H*256),top:75});
+          const house=houseCache.get('0,0').a;
+          for(let x=3;x<=12;x++)for(let z=3;z<=12;z++)house[Voxel.idx(x,63,z)]=(x+z)%2?74:8;
+          const finishes=[48,66,75,92,57,68,20,65];
+          for(let x=4;x<=11;x++)for(let y=64;y<=67;y++)house[Voxel.idx(x,y,4)]=finishes[x-4];
+          const furniture=[78,79,83,84,87,88,77,15];
+          for(let i=0;i<furniture.length;i++)house[Voxel.idx(4+i,64,6)]=furniture[i];
+          const furnished=Voxel.makeJob({cx:0,cz:0,seed:1,edits:{},sites:[],generator:5,rev:3,
+            ...(experimental?{sections:Array.from({length:Voxel.sectionCount},(_,i)=>i)}:{})},houseCache);
+          renderer.reset();renderer.install('0,0',furnished);session.chunks.set('0,0',{a:furnished.a});
+          session.p.x=8;session.p.y=64;session.p.z=10;session.p.yaw=0;session.p.pitch=-.16;
+          session.previousEye=session.eye();session.time=.5;active=[];
+          for(const quality of [0,1,2]){
+            settings.quality=quality;renderer.draw(session,settings,1);
+            if(renderer.gl.getError()!==renderer.gl.NO_ERROR||renderer.calls<3)throw Error('Architecture render failed');
+          }
+          out.push({experimental,meshBytes:renderer.meshBytes,drawCalls:renderer.calls,water:true,lighting:{dark,warm,cool},rainDrops,architecture:true});
         }finally{session.stop();renderer.canvas.remove();}
       }
       return out;

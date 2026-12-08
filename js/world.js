@@ -1146,9 +1146,25 @@ const Voxel = (() => {
     (!specialShape(b) || b===53 || b===54) ? 2 : 1;
   const sectionCount = Math.ceil(H/16);
   const allSections = (1<<sectionCount)-1;
+  const waterBank = b => !!blocks[b]?.solid && !transparent(b) && !specialShape(b);
+  // Surface metadata: 2 depth bits and four bank directions (+X,-X,+Z,-Z).
+  // The high six bits of the greedy mask are unused by block ID and shade.
+  function waterSurfaceCode(at,x,y,z) {
+    let depth=1;
+    while(depth<7 && at(x,y-depth,z)===7)depth++;
+    const band=depth===1?0:depth<=3?1:depth<=6?2:3;
+    let bank=0;
+    const dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+    for(let i=0;i<4;i++){
+      const [dx,dz]=dirs[i], b=at(x+dx,y,z+dz);
+      if(waterBank(b) || (!b && waterBank(at(x+dx,y-1,z+dz))))bank|=1<<i;
+    }
+    return band|(bank<<2);
+  }
   function meshEditMask(y, before, after) {
     // Changes to column height or roof can affect lighting far below the edit.
-    if (before===undefined || heightClass(before)!==heightClass(after)) return allSections;
+    if (before===undefined || heightClass(before)!==heightClass(after) ||
+        (before===7)!==(after===7) || waterBank(before)!==waterBank(after)) return allSections;
     let mask=0;
     for(let i=Math.max(0,y-1)>>4;i<=(Math.min(H-1,y+1)>>4);i++)mask|=1<<i;
     return mask;
@@ -1281,7 +1297,8 @@ const Voxel = (() => {
             if (other && other !== 25 && !specialShape(other) && (!transparent(other) || other === b)) continue;
             const shade = shadeLevel(x,y,z,f);
             // Shade must not overlap material ID. The old 32-stride corrupted block IDs >= 32.
-            mask[j * W + i] = b | (shade << 8);
+            const waterCode=b===7 && f===2 ? waterSurfaceCode(at,x,y,z) : 0;
+            mask[j * W + i] = b | (shade << 8) | (waterCode << 10);
           }
         }
         for (let j = 0; j < V; j++)
@@ -1322,7 +1339,7 @@ const Voxel = (() => {
                 t[2] + oz,
                 b,
                 f,
-                ambient(n >> 8),
+                ambient((n >> 8)&3)+(n >> 10),
               );
             }
           }
@@ -1354,6 +1371,17 @@ const Voxel = (() => {
     for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++)
       for (let y = Math.max(1,lo); y < hi; y++) {
         const id = center[idx(x, y, z)];
+        // Small cosmetic stalagmites on exposed, deeply roofed stone floors.
+        // No collectible or collision block is created; keep the geometry local.
+        if (id===3 && y+1<H && !at(x,y+1,z) && roofHeight(x,z)>y+5) {
+          const roll=hash(ox+x+y*19,oz+z-y*13,seed^921);
+          if(roll<.012){
+            const v=hash(ox+x-y*7,oz+z+y*11,seed^922);
+            const h=.17+.15*v;
+            emitSmallBox(x,y+1,z,[.34,0,.34,.32,h*.55,.32,3],3);
+            emitSmallBox(x,y+1,z,[.42,h*.55,.42,.16,h*.45,.16,3],3);
+          }
+        }
         if (!specialShape(id)) continue;
         // Legacy torches placed beside a wall before v0.9.3 are reattached visually
         // when they lack floor support, preserving their saved block ID.
@@ -1367,7 +1395,7 @@ const Voxel = (() => {
         for (const shape of shapeParts(shapeId)) emitSmallBox(x, y, z, shape, id);
       }
     // Small crossed quads follow the edited surface without adding collision objects.
-    function blade(x, y, z, angle, width, h, id, shade) {
+    function blade(x, y, z, angle, width, h, id, shade, taper=.65, lean=.06) {
       const dx = Math.cos(angle) * width,
         dz = Math.sin(angle) * width;
       for (const [u, v] of [
@@ -1379,9 +1407,9 @@ const Voxel = (() => {
         [-1, 1],
       ])
         solid.push(
-          x + u * dx * (1 - 0.65 * v) + v * 0.06,
+          x + u * dx * (1 - taper * v) + v * lean,
           y + h * v,
-          z + u * dz * (1 - 0.65 * v),
+          z + u * dz * (1 - taper * v),
           id,
           2,
           shade,
@@ -1402,19 +1430,32 @@ const Voxel = (() => {
         const gz = oz+z+.22+hash(ox+x,oz+z,seed^122)*.56;
         const variation = hash(ox+x,oz+z,seed^127);
         const a = roll*31;
-        const h = moss ? .16+variation*.27 : forest ? .28+variation*.35 : .18+variation*.38;
         const shade = ambient(roofHeight(x,z)>y+1 ? 2 : shadeLevel(x,y,z,2));
-        // Fern-like broader blades in the forest; low reeds on moss.
-        const width = forest ? .18 : moss ? .075 : .105;
-        blade(gx,y+1,gz,a,width,h,80,shade);
-        blade(gx,y+1,gz,a+1.57,width*.85,h*.78,80,shade);
-        if (forest && variation>.52 || moss && variation>.72)
-          blade(gx,y+1,gz,a+.78,width*.75,h*.63,80,shade);
-        if (roll < (moss ? .045 : .065)) {
-          const id = forest || moss ? 82 : 81;
-          // Two compact petals share the same stem and existing material batch.
-          blade(gx+.018,y+1+h*.73,gz,a,.12,.13,id,shade);
-          blade(gx+.018,y+1+h*.73,gz,a+1.57,.12,.13,id,shade);
+        // Five quads maximum per decorated column; deterministic and contained
+        // inside its empty cell. No new collision or saved blocks.
+        const flower=roll<(moss?.045:.065);
+        const shrub=!flower && forest && variation>.64;
+        const fern=!flower && !shrub && (forest || moss) && variation>.32;
+        const h=moss?.16+variation*.27:forest?.28+variation*.35:.18+variation*.38;
+        if(shrub){
+          blade(gx,y+1,gz,a,.19,h*.72,80,shade,.18,0);
+          blade(gx,y+1,gz,a+1.57,.19,h*.78,80,shade,.25,0);
+          blade(gx,y+1,gz,a+.78,.18,h*.85,80,shade,.42,0);
+        }else if(fern){
+          for(let i=0;i<3;i++)
+            blade(gx,y+1,gz,a+i*1.047,.17,h*(.74+i*.10),80,shade,.38,i===1?-.035:.035);
+        }else{
+          const width=flower?.055:forest?.14:moss?.075:.105;
+          blade(gx,y+1,gz,a,width,h,80,shade);
+          blade(gx,y+1,gz,a+1.57,width*.85,h*.78,80,shade);
+          if(flower){
+            const id=forest||moss?82:81;
+            const petal=.09+variation*.055;
+            blade(gx+.018,y+1+h*.73,gz,a,petal,.13,id,shade,.18,0);
+            blade(gx+.018,y+1+h*.73,gz,a+1.57,petal,.13,id,shade,.18,0);
+          }else if(variation>.78){
+            blade(gx,y+1,gz,a+.78,width*.70,h*.61,80,shade,.8,-.025);
+          }
         }
       }
     }
@@ -1494,7 +1535,7 @@ const Voxel = (() => {
     key,
     clip,
     makeJob,
-    sectionCount, allSections, meshEditMask,
+    sectionCount, allSections, meshEditMask, waterSurfaceCode,
     ray,
     directions,
   };

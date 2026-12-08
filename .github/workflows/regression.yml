@@ -2,7 +2,7 @@ name: Prismal regression
 on:
   pull_request:
   push:
-    branches: [main, 'perf/**']
+    branches: [main, 'perf/**', 'visual/**']
 permissions:
   contents: read
 jobs:
