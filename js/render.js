@@ -411,6 +411,9 @@ const View = (() => {
       this.skyP = makeProgram(gl, skyV, skyF);
       this.line = makeProgram(gl, lineV, lineF);
       this.meshes = new Map();
+      this.meshBytes=0;
+      this.meshUploads=0;
+      this.meshUploadedBytes=0;
       this.bg = this.buffer(new Float32Array([-1, -1, 3, -1, -1, 3]));
       this.entities = gl.createBuffer();
       this.entityVertices = [];
@@ -435,15 +438,33 @@ const View = (() => {
       } else {
         if (m.s) this.gl.deleteBuffer(m.s);
         if (m.a) this.gl.deleteBuffer(m.a);
+        this.meshBytes-=(m.sb||0)+(m.ab||0);
       }
     }
     remove(k) {
       this.releaseMesh(this.meshes.get(k));
       this.meshes.delete(k);
     }
-    meshPart(r,cx,cz,id) {
-      return {s:r.solid.length?this.buffer(r.solid):null,
-        a:r.alpha.length?this.buffer(r.alpha):null,ns:r.solid.length/6,
+    updateMeshBuffer(buffer,oldBytes,vertices) {
+      const gl=this.gl, bytes=vertices.byteLength;
+      this.meshBytes+=bytes-oldBytes;
+      if (!bytes) {
+        if(buffer)gl.deleteBuffer(buffer);
+        return null;
+      }
+      const existed=!!buffer;
+      if(!buffer)buffer=gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+      if(existed && oldBytes===bytes)gl.bufferSubData(gl.ARRAY_BUFFER,0,vertices);
+      else gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
+      this.meshUploads++;
+      this.meshUploadedBytes+=bytes;
+      return buffer;
+    }
+    meshPart(r,cx,cz,id,old) {
+      return {s:this.updateMeshBuffer(old?.s,old?.sb||0,r.solid),
+        a:this.updateMeshBuffer(old?.a,old?.ab||0,r.alpha),
+        sb:r.solid.byteLength,ab:r.alpha.byteLength,ns:r.solid.length/6,
         na:r.alpha.length/6,cx,cz,id};
     }
     install(k,r) {
@@ -455,14 +476,18 @@ const View = (() => {
           this.meshes.set(k,m);
         }
         for (const section of r.sections) {
-          this.releaseMesh(m.parts.get(section.id));
+          const old=m.parts.get(section.id);
           if (section.solid.length || section.alpha.length)
-            m.parts.set(section.id,this.meshPart(section,r.cx,r.cz,section.id));
-          else m.parts.delete(section.id);
+            m.parts.set(section.id,this.meshPart(section,r.cx,r.cz,section.id,old));
+          else {
+            this.releaseMesh(old);
+            m.parts.delete(section.id);
+          }
         }
       } else {
-        this.remove(k);
-        this.meshes.set(k,this.meshPart(r,r.cx,r.cz,null));
+        let old=this.meshes.get(k);
+        if(old?.parts){this.remove(k);old=null;}
+        this.meshes.set(k,this.meshPart(r,r.cx,r.cz,null,old));
       }
     }
     reset() {
@@ -535,6 +560,7 @@ const View = (() => {
         self.tris += n / 3;
       }
       let visible = [];
+      const transparentDistance=m=>(m.cx*16+8-eye[0])**2+(m.cz*16+8-eye[2])**2;
       this.calls = 1;
       this.tris = 1;
       for (const m of this.meshes.values()) {
@@ -542,11 +568,11 @@ const View = (() => {
         if (m.parts) {
           for (const part of m.parts.values()) {
             if (!chunkVisible(m.cx,m.cz,16,eye,r,u,f,px,py,part.id*16)) continue;
-            visible.push(part);
+            if(part.na)visible.push({mesh:part,distance:transparentDistance(part)});
             geom(part.s,part.ns);
           }
         } else {
-          visible.push(m);
+          if(m.na)visible.push({mesh:m,distance:transparentDistance(m)});
           geom(m.s,m.ns);
         }
       }
@@ -832,17 +858,15 @@ const View = (() => {
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.entityStaging.subarray(0, ent.length));
         geom(this.entities, ent.length / 6);
       }
-      gl.enable(gl.BLEND);
-      gl.depthMask(false);
-      visible.sort(
-        (a, b) =>
-          (b.cx * 16 + 8 - eye[0]) ** 2 +
-          (b.cz * 16 + 8 - eye[2]) ** 2 -
-          ((a.cx * 16 + 8 - eye[0]) ** 2 + (a.cz * 16 + 8 - eye[2]) ** 2),
-      );
-      for (const m of visible) geom(m.a, m.na);
-      gl.depthMask(true);
-      gl.disable(gl.BLEND);
+      // Opaque-only chunks do not participate in the transparency pass.
+      if(visible.length){
+        gl.enable(gl.BLEND);
+        gl.depthMask(false);
+        visible.sort((a,b)=>b.distance-a.distance);
+        for(const {mesh:m} of visible)geom(m.a,m.na);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+      }
       // Outline the aimed block and, when holding a construction piece, its destination.
       // Both reuse one tiny dynamic buffer; no persistent ghost mesh.
       const outlines = g.hit ? [g.hit.p] : [];
