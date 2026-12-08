@@ -52,6 +52,7 @@ const Saves = (() => {
   const defaults = {
     quality: 1,
     desktopDynamicResolution: false,
+    sectionMeshes: false,
     fov: 75,
     sensitivity: 1,
     touchSensitivity: 1.15,
