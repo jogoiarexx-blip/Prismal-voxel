@@ -48,7 +48,7 @@ const View = (() => {
     return { ...basis({ yaw, pitch }), eye: pos, third: true };
   }
   const common =
-    'uniform vec3 eye,R,U,F; uniform vec2 proj; uniform float time,day,light,quality,mist,beacon,immersed; uniform vec3 sky,solarDir; uniform float terrainLOD; ';
+    'uniform vec3 eye,R,U,F; uniform vec2 proj; uniform float time,day,light,quality,mist,beacon,immersed; uniform vec3 sky,solarDir; uniform float terrainLOD,waterDepth; ';
   const vs =
     `attribute vec3 pos;attribute float id,face,ao;varying vec3 w;varying float mat,side,amb,deep;` +
     common +
@@ -72,7 +72,7 @@ const View = (() => {
       .join('') +
     `return vec3(.7);}
  void main(){float m=floor(mat+.5),f=floor(side+.5);vec2 uv=f<2.?w.zy:(f<4.?w.xz:w.xy);vec2 px=floor(uv*12.);float pix=rnd(px),large=rnd(floor(uv*3.)),cell=rnd(floor(uv+.0001));
- vec3 col=color(m);float pat=(pix-.5)*.105+(large-.5)*.105+(cell-.5)*.06;float alpha=1.;
+ vec3 col=color(m);float pat=(pix-.5)*.105+(large-.5)*.105+(cell-.5)*.06;float alpha=1.;float surfaceAO=amb;
  // Natural materials use world-space coordinates, continuous across greedy quads.
  if(m==1.||m==17.){
    float tintField=smoothstep(.14,.86,large);
@@ -172,21 +172,46 @@ const View = (() => {
  if(m==20.||m==26.){if(fract(uv.y*2.)<.08||fract(uv.x+floor(uv.y*2.)*.5)<.05)col*=.65;}
  if(m==16.||m==56.){alpha=.28;if(min(fract(uv.x),fract(uv.y))<.045)alpha=.7;}
  if(m==7.){
+   // Existing AO float carries depth and four shoreline directions on water tops.
+   float code=f==2.?floor(amb-.1):0.;
+   surfaceAO=amb-code;
+   float depthBand=f==2.?mod(code,4.):2.;
+   float banks=floor(code/4.);
+   vec2 q=fract(w.xz);
+   float edge=1.;
+   if(mod(banks,2.)>=1.)edge=min(edge,1.-q.x);
+   if(mod(floor(banks/2.),2.)>=1.)edge=min(edge,q.x);
+   if(mod(floor(banks/4.),2.)>=1.)edge=min(edge,1.-q.y);
+   if(mod(floor(banks/8.),2.)>=1.)edge=min(edge,q.y);
    vec3 V=normalize(eye-w);
    vec3 N=vec3(0.,1.,0.);
    float wave=0.;
    float waveDetail=terrainLOD>.5?1.-smoothstep(36.,60.,length(eye-w)):1.;
    if(quality>0.&&waveDetail>0.){
-     wave=(sin(w.x*1.8+w.z*.7+time*1.35)+sin(w.z*2.7+time*1.1))*waveDetail;
-     N=normalize(vec3(.065*cos(w.x*1.8+time*1.35)*waveDetail,1.,.075*cos(w.z*2.7+time*1.1)*waveDetail));
+     float a=w.x*1.8+w.z*.7+time*1.35;
+     float b=w.z*2.7-w.x*.42+time*1.1;
+     wave=(sin(a)+sin(b))*waveDetail;
+     N=normalize(vec3((.055*cos(a)-.023*cos(b))*waveDetail,1.,(.022*cos(a)+.075*cos(b))*waveDetail));
    }
+   if(f!=2.)N=f==0.?vec3(1.,0.,0.):f==1.?vec3(-1.,0.,0.):f==3.?vec3(0.,-1.,0.):f==4.?vec3(0.,0.,1.):vec3(0.,0.,-1.);
+   if(dot(N,V)<0.)N=-N;
    float fres=pow(1.-clamp(dot(N,V),0.,1.),3.);
    vec3 reflection=reflect(-V,N);
    vec3 reflectedSky=mix(sky,mix(vec3(.028,.065,.15),vec3(.28,.56,.79),light),clamp(reflection.y,0.,1.));
-   float glint=quality>0.?pow(max(0.,dot(reflect(-solarDir,N),V)),45.)*max(0.,solarDir.y):0.;
-   col=mix(mix(vec3(.035,.16,.23),vec3(.055,.40,.43),light),reflectedSky,.24+fres*.70);
-   col+=vec3(1.,.78,.42)*glint*.9+max(0.,wave-1.72)*vec3(.13,.22,.21)*light;
-   pat*=.10;alpha=.48+.44*fres;
+   float glint=quality>0.?pow(max(0.,dot(reflect(-solarDir,N),V)),32.)*max(0.,solarDir.y):0.;
+   float depthMix=depthBand/3.;
+   vec3 shallow=mix(vec3(.045,.18,.21),vec3(.12,.56,.48),light);
+   vec3 deepWater=mix(vec3(.018,.065,.12),vec3(.035,.23,.36),light);
+   col=mix(mix(shallow,deepWater,depthMix),reflectedSky,.17+fres*.73);
+   float foam=0.;
+   if(f==2.&&banks>0.){
+     float width=.09+.035*large;
+     if(quality>0.)width+=.025*wave;
+     foam=(1.-smoothstep(width*.5,width+.035,edge))*(.62+.38*pix);
+   }
+   col+=vec3(1.,.78,.42)*glint*.80+max(0.,wave-1.65)*vec3(.12,.19,.18)*light;
+   col=mix(col,vec3(.67,.82,.78),foam*(.35+.55*light));
+   pat*=.07;alpha=clamp(.28+.25*depthMix+.42*fres+.30*foam,.28,.97);
  }
  if(m==80.){
    col=mix(vec3(.24,.41,.16),vec3(.50,.66,.27),large);
@@ -279,8 +304,8 @@ const View = (() => {
  float direct=max(0.,dot(normal,solarDir))*max(0.,solarDir.y);
  float shade=f==2.?1.0:(f==3.?.62:.80);
  // Roof shading is baked into the same AO attribute as terrain shade.
- vec3 lighting=mix(vec3(.23,.29,.46),vec3(.79,.83,.80),light)*shade*amb;
- lighting+=vec3(.34,.26,.16)*direct*amb;
+ vec3 lighting=mix(vec3(.23,.29,.46),vec3(.79,.83,.80),light)*shade*surfaceAO;
+ lighting+=vec3(.34,.26,.16)*direct*surfaceAO;
  float torch=0.;
  for(int i=0;i<8;i++){
    if(float(i)<numLamps){
@@ -300,7 +325,15 @@ const View = (() => {
  if(m==36.)col+=vec3(.035,.13,.08)*(1.-light*.5);
  float horizon=1.-clamp(abs(normalize(w-eye).y)*2.,0.,1.);
  col+=.018*horizon*vec3(.88,.72,.47)*light;
- if(immersed>.5)col=mix(col,sky,.22);float fog=immersed>.5?smoothstep(2.,20.,deep):smoothstep(36.-mist*12.,133.-mist*22.,deep);gl_FragColor=vec4(mix(col,sky,fog*.94),alpha);}`;
+ if(immersed>.5){
+   if(m!=7.&&quality>0.&&light>.1&&waterDepth<8.&&deep<20.){
+     float caustic=pow(abs(sin(w.x*2.4+w.z*1.8+time*.85)*sin(w.z*2.1-w.x*.9-time*.65)),6.);
+     col+=vec3(.12,.23,.17)*caustic*light*surfaceAO*(1.-smoothstep(1.,8.,waterDepth))*(1.-smoothstep(8.,20.,deep));
+   }
+   col=mix(col,sky,.12+.17*smoothstep(0.,10.,waterDepth));
+ }
+ float fog=immersed>.5?smoothstep(1.5,mix(24.,13.,smoothstep(0.,12.,waterDepth)),deep):smoothstep(36.-mist*12.,133.-mist*22.,deep);
+ gl_FragColor=vec4(mix(col,sky,fog*.94),alpha);}`;
   const skyV =
     'attribute vec2 point;varying vec2 uv;void main(){uv=point;gl_Position=vec4(point,.9999,1.);}';
   const skyF =
@@ -376,7 +409,7 @@ const View = (() => {
       'light',
       'sky',
       'quality',
-      'mist', 'immersed',
+      'mist', 'immersed', 'waterDepth',
       'beacon',
       'lamps',
       'numLamps', 'solarDir', 'terrainLOD',
@@ -433,13 +466,19 @@ const View = (() => {
     const threshold=[18,25,34][quality]||34;
     return d2>=threshold**2 ? 1 : 0;
   }
-  function tint(g,underwater) {
+  function cameraWaterDepth(g,eye) {
+    const x=Math.floor(eye[0]),z=Math.floor(eye[2]),y=Math.floor(eye[1]);
+    let top=y;
+    while(top<y+13&&top<Voxel.H&&g.get(x,top,z)===7)top++;
+    return Math.max(0,Math.min(12,top-.1-eye[1]));
+  }
+  function tint(g,underwater,depth=0) {
     const sun = Math.sin((g.time - 0.25) * Math.PI * 2),
       l = Voxel.clip((sun + 0.4) / 0.76, 0, 1),
       warm = 1 - Math.min(1, Math.abs(sun) * 2.5);
     return {
       l,
-      c: underwater ? [0.055,0.41,0.51] : [0.125 + 0.55 * l + warm * 0.14, 0.18 + 0.61 * l - warm * 0.08, 0.29 + 0.55 * l - warm * 0.19],
+      c: underwater ? [.025+.03*l,.12+.27*l-.005*depth,.21+.29*l-.006*depth] : [0.125 + 0.55 * l + warm * 0.14, 0.18 + 0.61 * l - warm * 0.08, 0.29 + 0.55 * l - warm * 0.19],
     };
   }
   function chunkVisible(cx, cz, h, eye, r, u, f, px, py, base = 0) {
@@ -565,7 +604,8 @@ const View = (() => {
       gl.viewport(0, 0, wi, he);
       const { r, u, f, eye, third } = camera(g, settings, alpha),
         underwater = g.get(...eye.map(Math.floor)) === 7,
-        { l, c: sky } = tint(g,underwater),
+        depth=underwater?cameraWaterDepth(g,eye):0,
+        { l, c: sky } = tint(g,underwater,depth),
         py = 1 / Math.tan((settings.fov * Math.PI) / 360),
         self = this;
       const px = (py * he) / wi;
@@ -586,6 +626,7 @@ const View = (() => {
         gl.uniform3fv(p.u.sky, sky);
         gl.uniform1f(p.u.quality, settings.quality); // motion freezes time independently
         gl.uniform1f(p.u.immersed,underwater?1:0);
+        gl.uniform1f(p.u.waterDepth,depth);
         gl.uniform1f(p.u.mist, g.misty ? 1 : 0);
         gl.uniform1f(p.u.beacon, glow);
       }
