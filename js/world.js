@@ -1142,6 +1142,17 @@ const Voxel = (() => {
   const transparent = (id) => id === 7 || id === 16 || id === 56 || id === 92;
   // The procedural terrain is immutable inside the session cache.
   // Reuse its height/roof maps; only columns with player edits need rescanning.
+  const heightClass = b => !b || !blocks[b]?.solid || transparent(b) ? 0 :
+    (!specialShape(b) || b===53 || b===54) ? 2 : 1;
+  const sectionCount = Math.ceil(H/16);
+  const allSections = (1<<sectionCount)-1;
+  function meshEditMask(y, before, after) {
+    // Changes to column height or roof can affect lighting far below the edit.
+    if (before===undefined || heightClass(before)!==heightClass(after)) return allSections;
+    let mask=0;
+    for(let i=Math.max(0,y-1)>>4;i<=(Math.min(H-1,y+1)>>4);i++)mask|=1<<i;
+    return mask;
+  }
   function scanColumn(a, top, column, ht, roof) {
     ht[column] = 0;
     roof[column] = 0;
@@ -1483,6 +1494,7 @@ const Voxel = (() => {
     key,
     clip,
     makeJob,
+    sectionCount, allSections, meshEditMask,
     ray,
     directions,
   };
