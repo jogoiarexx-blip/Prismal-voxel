@@ -1371,6 +1371,17 @@ const Voxel = (() => {
     for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++)
       for (let y = Math.max(1,lo); y < hi; y++) {
         const id = center[idx(x, y, z)];
+        // Small cosmetic stalagmites on exposed, deeply roofed stone floors.
+        // No collectible or collision block is created; keep the geometry local.
+        if (id===3 && y+1<H && !at(x,y+1,z) && roofHeight(x,z)>y+5) {
+          const roll=hash(ox+x+y*19,oz+z-y*13,seed^921);
+          if(roll<.012){
+            const v=hash(ox+x-y*7,oz+z+y*11,seed^922);
+            const h=.17+.15*v;
+            emitSmallBox(x,y+1,z,[.34,0,.34,.32,h*.55,.32,3],3);
+            emitSmallBox(x,y+1,z,[.42,h*.55,.42,.16,h*.45,.16,3],3);
+          }
+        }
         if (!specialShape(id)) continue;
         // Legacy torches placed beside a wall before v0.9.3 are reattached visually
         // when they lack floor support, preserving their saved block ID.
