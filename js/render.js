@@ -48,18 +48,21 @@ const View = (() => {
     return { ...basis({ yaw, pitch }), eye: pos, third: true };
   }
   const common =
-    'uniform vec3 eye,R,U,F; uniform vec2 proj; uniform float time,day,light,quality,mist,beacon,immersed; uniform vec3 sky; ';
+    'uniform vec3 eye,R,U,F; uniform vec2 proj; uniform float time,day,light,quality,mist,beacon,immersed; uniform vec3 sky,solarDir; uniform float terrainLOD; ';
   const vs =
     `attribute vec3 pos;attribute float id,face,ao;varying vec3 w;varying float mat,side,amb,deep;` +
     common +
     `
- void main(){w=pos;vec3 p=pos;if((id==6.||id==18.||id>=80.&&id<=82.)&&quality>0.)p.x+=(id>=80.?.045:.018)*sin(time*1.6+p.z*.5+p.x*.37);
+ void main(){w=pos;vec3 p=pos;if((id==6.||id==18.||id>=80.&&id<=82.)&&quality>0.){
+ float wind=terrainLOD>.5?1.-smoothstep(36.,60.,length(pos-eye)):1.;
+ if(wind>0.)p.x+=(id>=80.?.045:.018)*sin(time*1.6+p.z*.5+p.x*.37)*wind;
+ }
  vec3 d=p-eye;float z=dot(d,F);gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.12,z);mat=id;side=face;amb=ao;deep=z;}`;
   const fs =
     `precision highp float; varying vec3 w;varying float mat,side,amb,deep;` +
     common +
     `
- uniform vec3 lamps[8];uniform float numLamps;
+ uniform vec4 lamps[8];uniform float numLamps;
  float rnd(vec2 p){vec3 a=fract(vec3(p.xyx)*.1031);a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
  vec3 color(float id){` +
     palette
@@ -124,16 +127,15 @@ const View = (() => {
    vec3 V=normalize(eye-w);
    vec3 N=vec3(0.,1.,0.);
    float wave=0.;
-   if(quality>0.){
-     wave=sin(w.x*1.8+w.z*.7+time*1.35)+sin(w.z*2.7+time*1.1);
-     N=normalize(vec3(.065*cos(w.x*1.8+time*1.35),1.,.075*cos(w.z*2.7+time*1.1)));
+   float waveDetail=terrainLOD>.5?1.-smoothstep(36.,60.,length(eye-w)):1.;
+   if(quality>0.&&waveDetail>0.){
+     wave=(sin(w.x*1.8+w.z*.7+time*1.35)+sin(w.z*2.7+time*1.1))*waveDetail;
+     N=normalize(vec3(.065*cos(w.x*1.8+time*1.35)*waveDetail,1.,.075*cos(w.z*2.7+time*1.1)*waveDetail));
    }
    float fres=pow(1.-clamp(dot(N,V),0.,1.),3.);
    vec3 reflection=reflect(-V,N);
    vec3 reflectedSky=mix(sky,mix(vec3(.028,.065,.15),vec3(.28,.56,.79),light),clamp(reflection.y,0.,1.));
-   float angle=(day-.25)*6.283185;
-   vec3 sunDir=normalize(vec3(cos(angle)*.72,sin(angle),-.55));
-   float glint=quality>0.?pow(max(0.,dot(reflect(-sunDir,N),V)),45.)*max(0.,sunDir.y):0.;
+   float glint=quality>0.?pow(max(0.,dot(reflect(-solarDir,N),V)),45.)*max(0.,solarDir.y):0.;
    col=mix(mix(vec3(.035,.16,.23),vec3(.055,.40,.43),light),reflectedSky,.24+fres*.70);
    col+=vec3(1.,.78,.42)*glint*.9+max(0.,wave-1.72)*vec3(.13,.22,.21)*light;
    pat*=.10;alpha=.48+.44*fres;
@@ -221,8 +223,6 @@ const View = (() => {
 
  col+=pat;
  vec3 normal=f==0.?vec3(1.,0.,0.):f==1.?vec3(-1.,0.,0.):f==2.?vec3(0.,1.,0.):f==3.?vec3(0.,-1.,0.):f==4.?vec3(0.,0.,1.):vec3(0.,0.,-1.);
- float solarAngle=(day-.25)*6.283185;
- vec3 solarDir=normalize(vec3(cos(solarAngle)*.72,sin(solarAngle),-.55));
  float direct=max(0.,dot(normal,solarDir))*max(0.,solarDir.y);
  float shade=f==2.?1.0:(f==3.?.62:.80);
  // Roof shading is baked into the same AO attribute as terrain shade.
@@ -231,12 +231,14 @@ const View = (() => {
  float torch=0.;
  for(int i=0;i<8;i++){
    if(float(i)<numLamps){
-     vec3 toLamp=lamps[i]-w;
-     float dist=length(toLamp);
-     float falloff=max(0.,1.-dist/8.);
-     float facing=.35+.65*max(0.,dot(normal,toLamp/max(dist,.01)));
-     float flicker=.97+.03*sin(time*5.+lamps[i].x*1.3+lamps[i].z*.7);
-     torch+=falloff*falloff*facing*flicker;
+     vec3 toLamp=lamps[i].xyz-w;
+     float d2=dot(toLamp,toLamp);
+     if(d2<64.){
+       float dist=sqrt(d2);
+       float falloff=max(0.,1.-dist/8.);
+       float facing=.35+.65*max(0.,dot(normal,toLamp/max(dist,.01)));
+       torch+=falloff*falloff*facing*lamps[i].w;
+     }
    }
  }
  lighting+=min(torch,1.2)*vec3(1.28,.83,.43);
@@ -254,7 +256,7 @@ const View = (() => {
     `
  float noise2(vec2 p){return fract(sin(dot(p,vec2(11.27,71.81)))*4375.53);}
  void main(){vec3 d=normalize(F+R*uv.x/proj.x+U*uv.y/proj.y);vec3 c=mix(sky,mix(vec3(.024,.042,.112),vec3(.34,.64,.82),light),smoothstep(0.,.82,d.y));
- float angle=(day-.25)*6.283185;vec3 sun=normalize(vec3(cos(angle)*.72,sin(angle),-.55));float sunD=length(d-sun);c+=vec3(.50,.32,.14)*exp(-sunD*9.)*light;
+ vec3 sun=solarDir;float sunD=length(d-sun);c+=vec3(.50,.32,.14)*exp(-sunD*9.)*light;
  if(max(abs(dot(d-sun,normalize(cross(sun,vec3(0.,1.,0.))))),abs(dot(d-sun,normalize(cross(sun,cross(sun,vec3(0.,1.,0.)))))))<.049&&dot(d,sun)>.96)c=vec3(1.,.9,.64);
  float twilight=(1.-smoothstep(.04,.42,abs(sun.y)))*exp(-abs(d.y)*5.);
  c+=vec3(.24,.085,.026)*twilight;
@@ -324,10 +326,23 @@ const View = (() => {
       'mist', 'immersed',
       'beacon',
       'lamps',
-      'numLamps',
+      'numLamps', 'solarDir', 'terrainLOD',
     ])
       u[n] = gl.getUniformLocation(prog, n === 'lamps' ? 'lamps[0]' : n);
     return { prog, a, u };
+  }
+  function solarVector(day) {
+    const angle=(day-.25)*6.283185, x=Math.cos(angle)*.72, y=Math.sin(angle), z=-.55;
+    const length=Math.hypot(x,y,z);
+    return [x/length,y/length,z/length];
+  }
+  function packLamps(lamps,time,out) {
+    for(let i=0;i<lamps.length;i++){
+      const v=lamps[i], j=i*4;
+      out[j]=v[0];out[j+1]=v[1];out[j+2]=v[2];
+      out[j+3]=.97+.03*Math.sin(time*5+v[0]*1.3+v[2]*.7);
+    }
+    return out.subarray(0,lamps.length*4);
   }
   // Scalar emission avoids allocating arrays for every vertex of every cuboid.
   function box(buf, x, y, z, sx, sy, sz, id) {
@@ -400,6 +415,7 @@ const View = (() => {
       this.entities = gl.createBuffer();
       this.entityVertices = [];
       this.entityStaging = new Float32Array(0);
+      this.lampStaging = new Float32Array(32);
       this.outline = gl.createBuffer();
       gl.enable(gl.DEPTH_TEST);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -476,6 +492,7 @@ const View = (() => {
         self = this;
       const px = (py * he) / wi;
       const glow = g.lights(30).length ? 1 : 0;
+      const sun=solarVector(g.time), animationTime=settings.motion?g.elapsed:0;
       function use(p) {
         gl.useProgram(p.prog);
         gl.uniform3fv(p.u.R, r);
@@ -483,7 +500,9 @@ const View = (() => {
         gl.uniform3fv(p.u.F, f);
         gl.uniform3fv(p.u.eye, eye);
         gl.uniform2f(p.u.proj, px, py);
-        gl.uniform1f(p.u.time, settings.motion ? g.elapsed : 0);
+        gl.uniform1f(p.u.time, animationTime);
+        gl.uniform3fv(p.u.solarDir,sun);
+        gl.uniform1f(p.u.terrainLOD,settings.terrainLOD===true?1:0);
         gl.uniform1f(p.u.day, g.time);
         gl.uniform1f(p.u.light, l);
         gl.uniform3fv(p.u.sky, sky);
@@ -503,7 +522,7 @@ const View = (() => {
       use(this.p);
       const lamps = g.lights();
       gl.uniform1f(this.p.u.numLamps, lamps.length);
-      if (lamps.length) gl.uniform3fv(this.p.u.lamps, lamps.flat());
+      if (lamps.length) gl.uniform4fv(this.p.u.lamps,packLamps(lamps,animationTime,this.lampStaging));
       function geom(b, n) {
         if (!n) return;
         gl.bindBuffer(gl.ARRAY_BUFFER, b);
