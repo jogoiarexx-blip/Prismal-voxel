@@ -110,6 +110,7 @@ const Game = (() => {
       this.chestRevisions = rec.chestRevisions || Object.create(null);
       this.guestProfiles = rec.guestProfiles || Object.create(null);
       this.mobs = rec.mobs || [];
+      this.mobTerrainCache = new WeakMap();
       // IDs survive saves and let the host address creatures without ambiguity.
       this.nextMobId = Math.max(1, ...this.mobs.map(m => Number.isSafeInteger(m.id) ? m.id + 1 : 1));
       this.mobs.forEach(m => { if (!Number.isSafeInteger(m.id) || m.id <= 0) m.id = this.nextMobId++; });
@@ -866,9 +867,11 @@ const Game = (() => {
     }
     interpolateNetworkMobs(dt) {
       const t=1-Math.exp(-dt*12);
-      for(const m of this.mobs)
-        for(const [p,d] of [['x','netX'],['y','netY'],['z','netZ']])
-          if(Number.isFinite(m[d]))m[p]+=(m[d]-m[p])*t;
+      for(const m of this.mobs){
+        if(Number.isFinite(m.netX))m.x+=(m.netX-m.x)*t;
+        if(Number.isFinite(m.netY))m.y+=(m.netY-m.y)*t;
+        if(Number.isFinite(m.netZ))m.z+=(m.netZ-m.z)*t;
+      }
     }
     requestNearbyLoot() {
       if (!this.networkGuest || this.creative) return;
@@ -1846,11 +1849,6 @@ const Game = (() => {
       for (const m of this.mobs) {
         const kind = m.kind || 'Raspejante';
         const boss = kind === 'Guardião Prisma';
-        const scale=Voxel.farmScale(m);
-        const radius = (boss ? .38 : kind === 'Vaca' ? .42 : kind === 'Ovelha' ? .32 :
-          kind === 'Porco' ? .31 : kind === 'Vigia de Cascalho' ? .33 : kind === 'Zumbi' ? .29 : .24)*scale;
-        const height = (boss ? 1.95 : kind === 'Vaca' ? 1.55 : kind === 'Ovelha' ? 1.27 :
-          kind === 'Porco' ? .93 : kind==='Galinha'?.72:kind === 'Vigia de Cascalho' ? 1.8 : kind==='Zumbi'?1.7:1.12)*scale;
         m.hurt = Math.max(0, (m.hurt || 0) - dt);
         m.attack = Math.max(0, (m.attack || 0) - dt);
         m.stun = Math.max(0, (m.stun || 0) - dt);
@@ -1866,13 +1864,32 @@ const Game = (() => {
           continue;
         }
         if (m.hp <= 0) { m.dying = .01; continue; }
-        if(kind==='Zumbi' && !night && m.y>=land(m.x,m.z,this.seed,this.generator).h-2) {
-          m.hp=0;m.dying=.48;m.motion=0;continue;
+        if(kind==='Zumbi' && !night) {
+          // Keep the exact terrain sample while the zombie is stationary.
+          const cache=this.mobTerrainCache ||= new WeakMap();
+          let t=cache.get(m);
+          if(!t || t.x!==m.x || t.z!==m.z || t.seed!==this.seed || t.generator!==this.generator){
+            t={x:m.x,z:m.z,seed:this.seed,generator:this.generator,h:land(m.x,m.z,this.seed,this.generator).h};
+            cache.set(m,t);
+          }
+          if(m.y>=t.h-2){m.hp=0;m.dying=.48;m.motion=0;continue;}
         }
         const remote = this.networkHost && this.remotePlayer?.active ? this.remotePlayer : null;
         const target = remote && Math.hypot(remote.x-m.x,remote.z-m.z)<
           Math.hypot(p.x-m.x,p.z-m.z) ? remote : p;
         const dx = target.x - m.x, dz = target.z - m.z, d = Math.hypot(dx, dz);
+        // Outside the original movement radius only timers and animation
+        // decay are needed. Preserve knockback, death, daylight and P2P targets.
+        if(d>=30 && !(m.knockback>0)){
+          if(m.wind)m.wind=0;
+          m.motion=(m.motion||0)+(0-(m.motion||0))*Math.min(1,dt*12);
+          continue;
+        }
+        const scale=Voxel.farmScale(m);
+        const radius = (boss ? .38 : kind === 'Vaca' ? .42 : kind === 'Ovelha' ? .32 :
+          kind === 'Porco' ? .31 : kind === 'Vigia de Cascalho' ? .33 : kind === 'Zumbi' ? .29 : .24)*scale;
+        const height = (boss ? 1.95 : kind === 'Vaca' ? 1.55 : kind === 'Ovelha' ? 1.27 :
+          kind === 'Porco' ? .93 : kind==='Galinha'?.72:kind === 'Vigia de Cascalho' ? 1.8 : kind==='Zumbi'?1.7:1.12)*scale;
         if (m.knockback > 0) {
           const amount = Math.min(dt, m.knockback);
           walk(m, m.pushX || 0, m.pushZ || 0, 3.2 * amount / Math.max(dt, .001), radius, height);
