@@ -1146,9 +1146,25 @@ const Voxel = (() => {
     (!specialShape(b) || b===53 || b===54) ? 2 : 1;
   const sectionCount = Math.ceil(H/16);
   const allSections = (1<<sectionCount)-1;
+  const waterBank = b => !!blocks[b]?.solid && !transparent(b) && !specialShape(b);
+  // Surface metadata: 2 depth bits and four bank directions (+X,-X,+Z,-Z).
+  // The high six bits of the greedy mask are unused by block ID and shade.
+  function waterSurfaceCode(at,x,y,z) {
+    let depth=1;
+    while(depth<7 && at(x,y-depth,z)===7)depth++;
+    const band=depth===1?0:depth<=3?1:depth<=6?2:3;
+    let bank=0;
+    const dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+    for(let i=0;i<4;i++){
+      const [dx,dz]=dirs[i], b=at(x+dx,y,z+dz);
+      if(waterBank(b) || (!b && waterBank(at(x+dx,y-1,z+dz))))bank|=1<<i;
+    }
+    return band|(bank<<2);
+  }
   function meshEditMask(y, before, after) {
     // Changes to column height or roof can affect lighting far below the edit.
-    if (before===undefined || heightClass(before)!==heightClass(after)) return allSections;
+    if (before===undefined || heightClass(before)!==heightClass(after) ||
+        (before===7)!==(after===7) || waterBank(before)!==waterBank(after)) return allSections;
     let mask=0;
     for(let i=Math.max(0,y-1)>>4;i<=(Math.min(H-1,y+1)>>4);i++)mask|=1<<i;
     return mask;
@@ -1281,7 +1297,8 @@ const Voxel = (() => {
             if (other && other !== 25 && !specialShape(other) && (!transparent(other) || other === b)) continue;
             const shade = shadeLevel(x,y,z,f);
             // Shade must not overlap material ID. The old 32-stride corrupted block IDs >= 32.
-            mask[j * W + i] = b | (shade << 8);
+            const waterCode=b===7 && f===2 ? waterSurfaceCode(at,x,y,z) : 0;
+            mask[j * W + i] = b | (shade << 8) | (waterCode << 10);
           }
         }
         for (let j = 0; j < V; j++)
@@ -1322,7 +1339,7 @@ const Voxel = (() => {
                 t[2] + oz,
                 b,
                 f,
-                ambient(n >> 8),
+                ambient((n >> 8)&3)+(n >> 10),
               );
             }
           }
@@ -1494,7 +1511,7 @@ const Voxel = (() => {
     key,
     clip,
     makeJob,
-    sectionCount, allSections, meshEditMask,
+    sectionCount, allSections, meshEditMask, waterSurfaceCode,
     ray,
     directions,
   };
