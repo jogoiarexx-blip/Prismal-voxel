@@ -360,9 +360,9 @@ const View = (() => {
       c: underwater ? [0.055,0.41,0.51] : [0.125 + 0.55 * l + warm * 0.14, 0.18 + 0.61 * l - warm * 0.08, 0.29 + 0.55 * l - warm * 0.19],
     };
   }
-  function chunkVisible(cx, cz, h, eye, r, u, f, px, py) {
+  function chunkVisible(cx, cz, h, eye, r, u, f, px, py, base = 0) {
     // Conservative bounds include decorative geometry near chunk edges.
-    const x = cx * 16 + 8 - eye[0], y = h * .5 - eye[1], z = cz * 16 + 8 - eye[2];
+    const x = cx * 16 + 8 - eye[0], y = base + h * .5 - eye[1], z = cz * 16 + 8 - eye[2];
     const ey = h * .5 + 2;
     function outside(a, b, c) {
       return a*x + b*y + c*z + 9*Math.abs(a) + ey*Math.abs(b) + 9*Math.abs(c) < -0.01;
@@ -398,23 +398,42 @@ const View = (() => {
       g.bufferData(g.ARRAY_BUFFER, arr, g.STATIC_DRAW);
       return b;
     }
-    remove(k) {
-      let m = this.meshes.get(k);
-      if (m) {
-        for (let v of [m.s, m.a]) this.gl.deleteBuffer(v);
-        this.meshes.delete(k);
+    releaseMesh(m) {
+      if (!m) return;
+      if (m.parts) {
+        for (const part of m.parts.values()) this.releaseMesh(part);
+      } else {
+        if (m.s) this.gl.deleteBuffer(m.s);
+        if (m.a) this.gl.deleteBuffer(m.a);
       }
     }
-    install(k, r) {
-      this.remove(k);
-      this.meshes.set(k, {
-        s: this.buffer(r.solid),
-        a: this.buffer(r.alpha),
-        ns: r.solid.length / 6,
-        na: r.alpha.length / 6,
-        cx: r.cx,
-        cz: r.cz,
-      });
+    remove(k) {
+      this.releaseMesh(this.meshes.get(k));
+      this.meshes.delete(k);
+    }
+    meshPart(r,cx,cz,id) {
+      return {s:r.solid.length?this.buffer(r.solid):null,
+        a:r.alpha.length?this.buffer(r.alpha):null,ns:r.solid.length/6,
+        na:r.alpha.length/6,cx,cz,id};
+    }
+    install(k,r) {
+      if (Array.isArray(r.sections)) {
+        let m=this.meshes.get(k);
+        if (!m?.parts) {
+          this.remove(k);
+          m={cx:r.cx,cz:r.cz,parts:new Map()};
+          this.meshes.set(k,m);
+        }
+        for (const section of r.sections) {
+          this.releaseMesh(m.parts.get(section.id));
+          if (section.solid.length || section.alpha.length)
+            m.parts.set(section.id,this.meshPart(section,r.cx,r.cz,section.id));
+          else m.parts.delete(section.id);
+        }
+      } else {
+        this.remove(k);
+        this.meshes.set(k,this.meshPart(r,r.cx,r.cz,null));
+      }
     }
     reset() {
       for (let k of this.meshes.keys()) this.remove(k);
@@ -487,8 +506,16 @@ const View = (() => {
       this.tris = 1;
       for (const m of this.meshes.values()) {
         if (!chunkVisible(m.cx, m.cz, Voxel.H, eye, r, u, f, px, py)) continue;
-        visible.push(m);
-        geom(m.s, m.ns);
+        if (m.parts) {
+          for (const part of m.parts.values()) {
+            if (!chunkVisible(m.cx,m.cz,16,eye,r,u,f,px,py,part.id*16)) continue;
+            visible.push(part);
+            geom(part.s,part.ns);
+          }
+        } else {
+          visible.push(m);
+          geom(m.s,m.ns);
+        }
       }
       const ent = this.entityVertices;
       ent.length = 0;
