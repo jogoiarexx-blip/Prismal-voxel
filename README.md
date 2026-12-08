@@ -1,3 +1,14 @@
+# Mundo Prisma v0.9.35 — Evolução gráfica
+
+- Materiais naturais, água por profundidade, espuma nas margens, vegetação variada, iluminação colorida, cavernas, clima e acabamentos de construção.
+- Reutilização obrigatória da paleta, dos materiais procedurais e das malhas compartilhadas. Nenhum novo arquivo de textura, modelo externo ou atlas nesta versão.
+- Chuva em lote único, com até 32/72/120 gotas conforme a qualidade e cache de cobertura por revisão de chunk. Opção Clima dinâmico permite desativar os efeitos; movimento reduzido desativa precipitação animada e clarões.
+- Comparação com v0.9.34: 30 chunks, 1.228.800 voxels idênticos; 110.052 → 115.638 vértices (+5,08% no conjunto; máximo +12,75% por chunk). Esta amostra não é benchmark de FPS.
+- Testes de regressão e WebGL Chromium/SwiftShader incluem água, luz colorida, chuva e interiores. Novos efeitos visuais prioritariamente WebGL.
+- Preservados os IDs, saves, receitas, colisões e geradores. Clima sem sincronização P2P dedicada; benchmark em GTX 1050 e comparação visual em hardware real pendentes.
+
+---
+
 # Mundo Prisma v0.9.34 — Performance & Engine Evolution
 
 - Cache de terreno e iluminação, até dois workers e fila de uploads com orçamento limitado.
