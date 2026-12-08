@@ -72,7 +72,7 @@ const View = (() => {
       .join('') +
     `return vec3(.7);}
  void main(){float m=floor(mat+.5),f=floor(side+.5);vec2 uv=f<2.?w.zy:(f<4.?w.xz:w.xy);vec2 px=floor(uv*12.);float pix=rnd(px),large=rnd(floor(uv*3.)),cell=rnd(floor(uv+.0001));
- vec3 col=color(m);float pat=(pix-.5)*.105+(large-.5)*.105+(cell-.5)*.06;float alpha=1.;float surfaceAO=amb;
+ vec3 col=color(m);float pat=(pix-.5)*.105+(large-.5)*.105+(cell-.5)*.06;float alpha=1.;float surfaceAO=amb;float mineralGlow=0.;
  // Natural materials use world-space coordinates, continuous across greedy quads.
  if(m==1.||m==17.){
    float tintField=smoothstep(.14,.86,large);
@@ -99,6 +99,10 @@ const View = (() => {
    float fissure=1.-smoothstep(.025,.12,strata);
    col=mix(vec3(.41,.43,.43),vec3(.66,.64,.58),large);
    col*=1.-.18*fissure;
+   // Cooler strata below the surface, with a small rust tint in exposed fissures.
+   float cavern=1.-smoothstep(.46,.82,amb);
+   col=mix(col,col*vec3(.82,.92,1.06),cavern*.48);
+   if(quality>0.)col=mix(col,vec3(.50,.36,.25),fissure*smoothstep(.75,.96,cell)*.20);
    pat*=.77;
  }
  // Botanical surfaces retain their original block IDs and atlas-free batching.
@@ -174,9 +178,16 @@ const View = (() => {
    float oreSeed=rnd(oreCell+vec2(m*.23,m*.61));
    float edge=m==11.?q.x+q.y*.66:max(q.x,q.y);
    float mask=step(.59,oreSeed)*(1.-smoothstep(.23,.39,edge));
-   vec3 mineral=m==9.?vec3(.18,.20,.21):m==10.?vec3(.78,.43,.23):m==34.?vec3(.66,.60,.51):vec3(.67,.43,.91);
+   vec3 mineral=m==9.?vec3(.12,.15,.17):m==10.?vec3(.81,.43,.21):m==34.?vec3(.68,.65,.57):vec3(.62,.35,.94);
    float facet=fract((fract(oreUV.x)+fract(oreUV.y))*2.);
    mineral*=.80+.35*facet;
+   if(quality>0.){
+     float glint=step(.73,facet)*step(.58,pix);
+     if(m==10.)mineral=mix(mineral,vec3(.94,.66,.38),glint*.48);
+     if(m==34.)mineral=mix(mineral,vec3(.86,.85,.78),glint*.50);
+     if(m==11.)mineral=mix(mineral,vec3(.87,.69,1.),glint*.70);
+   }
+   if(m==11.)mineralGlow=mask*(.65+.35*facet);
    col=mix(color(3.)*(.90+.14*large),mineral,mask);pat*=.60;
  }
  if(m==14.&&f==4.&&fract(w.x)>.18&&fract(w.x)<.82&&fract(w.y)>.25&&fract(w.y)<.6)col*=.32;
@@ -246,7 +257,12 @@ const View = (() => {
 
  if(m>=38.&&m<=40.&&f==2.){float row=step(.48,fract(w.x*4.));col=mix(color(38.),color(m)*1.17,row);}
  if(m==46.&&f==2.)col=fract(w.z)>.68?vec3(.91,.84,.65):vec3(.59,.28,.23);
- if(m==36.){col=mix(vec3(.16,.43,.32),vec3(.50,.96,.68),smoothstep(.25,.8,large));pat*=.4;}
+ if(m==36.){
+   float spots=smoothstep(.64,.88,rnd(floor(uv*7.)));
+   col=mix(vec3(.12,.32,.27),vec3(.38,.82,.59),smoothstep(.18,.83,large));
+   col=mix(col,vec3(.69,.98,.80),spots*.70);
+   mineralGlow=.36+.64*spots;pat*=.28;
+ }
  if(m==48.||m==66.||m==69.||m==70.||m==71.||m==72.||m==74.){
    if(fract(uv.y*3.)<.07 || fract(uv.x*2.+floor(uv.y*3.)*.5)<.045)col*=.7;
  }
@@ -360,7 +376,8 @@ const View = (() => {
  }
  if(m==110.)lighting=max(lighting,vec3(1.12,1.02,.80));
  col=col*lighting+emission;
- if(m==36.)col+=vec3(.035,.13,.08)*(1.-light*.5);
+ if(m==11.)col+=vec3(.20,.085,.38)*mineralGlow*(1.-.48*light);
+ if(m==36.)col+=vec3(.035,.24,.13)*mineralGlow*(1.-.38*light);
  // Gentle highlight rolloff, keeping normal daylight and material detail.
  col=max(col,vec3(0.));
  col=col/(1.+max(col-vec3(.86),vec3(0.))*.55);
