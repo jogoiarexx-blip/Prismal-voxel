@@ -127,6 +127,8 @@ const Game = (() => {
       this.notify = notify;
       this.signal = signal;
       this.chunks = new Map();
+      this.sectionMeshes = renderer.type==='WebGL' && settings.sectionMeshes===true;
+      this.sectionDirty = new Map();
       this.revs = new Map();
       this.lit = new Map();
       this.lightCache = new Map();
@@ -226,6 +228,7 @@ const Game = (() => {
         let [x, z] = k.split(',').map(Number);
         if (Math.abs(x - cx) > r + 1 || Math.abs(z - cz) > r + 1) {
           this.chunks.delete(k);
+          this.sectionDirty?.delete(k);
           this.lit.delete(k);
           this.lightCache.clear();
           this.renderer.remove(k);
@@ -235,7 +238,7 @@ const Game = (() => {
         for (let x = -r; x <= r; x++) {
           if (x * x + z * z > (r + 0.4) ** 2) continue;
           const k = key(cx + x, cz + z);
-          if (!this.chunks.has(k) && !this.chunkInFlight(k)) this.pending.add(k);
+          if ((!this.chunks.has(k) || this.sectionDirty?.has(k)) && !this.chunkInFlight(k)) this.pending.add(k);
         }
       this.pump();
     }
@@ -264,6 +267,10 @@ const Game = (() => {
         }
         const job={cx,cz,rev:this.revs.get(best)||0,seed:this.seed,edits,
           generator:this.generator,sites:this.sites,cacheLimit:this.chunkCacheLimit};
+        if (this.sectionMeshes) {
+          const mask=this.chunks.get(best)?.sectioned ? (this.sectionDirty.get(best)||Voxel.allSections) : Voxel.allSections;
+          job.sections=Array.from({length:Voxel.sectionCount},(_,i)=>i).filter(i=>mask&(1<<i));
+        }
         slot.job=job;
         slot.completed=false;
         if (slot.worker) {
@@ -319,7 +326,8 @@ const Game = (() => {
       if(Math.abs(r.cx-this.cx)<=this.radius+1 && Math.abs(r.cz-this.cz)<=this.radius+1){
         if(r.rev===(this.revs.get(k)||0)){
           this.pending.delete(k);
-          this.chunks.set(k,{a:r.a});
+          this.chunks.set(k,{a:r.a,sectioned:Array.isArray(r.sections)});
+          this.sectionDirty?.delete(k);
           this.renderer.install(k,r);
           this.relight(k);
           if(!this.ready && this.chunks.has(key(this.cx,this.cz))){
@@ -373,6 +381,10 @@ const Game = (() => {
       const chunk = this.chunks.get(key(x >> 4, z >> 4));
       return chunk ? chunk.a[idx(x & 15, y, z & 15)] : barrier ? -1 : 0;
     }
+    markMeshEdit(k,mask) {
+      if(this.sectionMeshes && this.chunks.has(k))
+        this.sectionDirty.set(k,(this.sectionDirty.get(k)||0)|mask);
+    }
     set(x, y, z, b) {
       if (y <= 0 || y >= Voxel.H) return false;
       const cx = x >> 4,
@@ -381,6 +393,7 @@ const Game = (() => {
         chunk = this.chunks.get(k);
       if (!chunk) return false;
       let i = idx(x & 15, y, z & 15);
+      const mask=this.sectionMeshes ? Voxel.meshEditMask(y,chunk.a[i],b) : 0;
       (this.edits[k] ||= {})[i] = b;
       chunk.a[i] = b;
       const dirty = new Set([k]);
@@ -392,6 +405,7 @@ const Game = (() => {
       if ((z & 15) > 12) zs.push(1);
       for (const dx of xs) for (const dz of zs) dirty.add(key(cx + dx, cz + dz));
       for (const id of dirty) {
+        this.markMeshEdit(id,mask);
         this.revs.set(id, (this.revs.get(id) || 0) + 1);
         if (this.chunks.has(id) || id === k) this.pending.add(id);
       }
@@ -484,13 +498,18 @@ const Game = (() => {
         // collapse or network update was in progress. Rebuild on next load.
         (this.edits[k] ||= {})[index] = id;
         const chunk = this.chunks.get(k);
+        const mask=this.sectionMeshes ? Voxel.meshEditMask(y,chunk?.a[index],id) : 0;
         if (chunk) chunk.a[index] = id;
         const xs = [0], zs = [0];
         if ((x & 15) < 3) xs.push(-1);
         if ((x & 15) > 12) xs.push(1);
         if ((z & 15) < 3) zs.push(-1);
         if ((z & 15) > 12) zs.push(1);
-        for (const a of xs) for (const b of zs) dirty.add(key(cx+a,cz+b));
+        for (const a of xs) for (const b of zs) {
+          const neighbor=key(cx+a,cz+b);
+          dirty.add(neighbor);
+          this.markMeshEdit(neighbor,mask);
+        }
       }
       for (const k of dirty) {
         // The worker may already be meshing this chunk from an older snapshot.
