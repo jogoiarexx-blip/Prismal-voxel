@@ -316,12 +316,21 @@ const View = (() => {
 
  col+=pat;
  vec3 normal=f==0.?vec3(1.,0.,0.):f==1.?vec3(-1.,0.,0.):f==2.?vec3(0.,1.,0.):f==3.?vec3(0.,-1.,0.):f==4.?vec3(0.,0.,1.):vec3(0.,0.,-1.);
- float direct=max(0.,dot(normal,solarDir))*max(0.,solarDir.y);
- float shade=f==2.?1.0:(f==3.?.62:.80);
- // Roof shading is baked into the same AO attribute as terrain shade.
- vec3 lighting=mix(vec3(.23,.29,.46),vec3(.79,.83,.80),light)*shade*surfaceAO;
- lighting+=vec3(.34,.26,.16)*direct*surfaceAO;
- float torch=0.;
+ // Broad skylight and warm directional sun; existing baked roof AO
+ // suppresses direct sunlight in interiors without a shadow-map pass.
+ float sunHeight=max(0.,solarDir.y);
+ float daylight=smoothstep(-.10,.30,solarDir.y);
+ float golden=1.-smoothstep(.08,.50,sunHeight);
+ float shade=f==2.?1.0:(f==3.?.61:.80);
+ vec3 nightSky=vec3(.20,.27,.43);
+ vec3 daySky=mix(vec3(.66,.65,.77),vec3(.80,.85,.88),daylight);
+ vec3 lighting=mix(nightSky,daySky,light)*shade*surfaceAO;
+ float direct=max(0.,dot(normal,solarDir))*smoothstep(0.,.22,sunHeight)*(.45+.55*sunHeight);
+ float exposure=smoothstep(.48,.92,surfaceAO);
+ vec3 sunColor=mix(vec3(.32,.30,.23),vec3(.48,.25,.095),golden);
+ lighting+=sunColor*direct*exposure;
+ // Accumulate colored point lights in the existing bounded eight-light loop.
+ vec3 torch=vec3(0.);
  for(int i=0;i<8;i++){
    if(float(i)<numLamps){
      vec3 toLamp=lamps[i].xyz-w;
@@ -330,14 +339,31 @@ const View = (() => {
        float dist=sqrt(d2);
        float falloff=max(0.,1.-dist/8.);
        float facing=.35+.65*max(0.,dot(normal,toLamp/max(dist,.01)));
-       torch+=falloff*falloff*facing*lamps[i].w;
+       float kind=floor(lamps[i].w*.5);
+       float flicker=lamps[i].w-kind*2.;
+       vec3 lampColor=kind<.5?vec3(1.28,.83,.43):
+         kind<1.5?vec3(.42,1.08,1.04):
+         kind<2.5?vec3(1.15,.94,.63):vec3(1.32,.52,.19);
+       torch+=falloff*falloff*facing*flicker*lampColor;
      }
    }
  }
- lighting+=min(torch,1.2)*vec3(1.28,.83,.43);
- if(m==25.||m==13.||m==29.||m==30.||m==67.||m==110.||m==111.||m==136.)lighting=max(lighting,vec3(1.12,1.02,.80));
- col*=lighting;
+ lighting+=min(torch,vec3(1.55,1.35,1.25));
+ vec3 emission=vec3(0.);
+ if(m==25.||m==13.||m==67.||m==136.||(m>=93.&&m<=96.)){
+   lighting=max(lighting,vec3(1.05,.92,.66));
+   emission=vec3(.095,.045,.009);
+ }
+ if(m==29.||m==30.||m==111.){
+   lighting=max(lighting,vec3(.80,1.08,1.02));
+   emission=vec3(.018,.12,.095);
+ }
+ if(m==110.)lighting=max(lighting,vec3(1.12,1.02,.80));
+ col=col*lighting+emission;
  if(m==36.)col+=vec3(.035,.13,.08)*(1.-light*.5);
+ // Gentle highlight rolloff, keeping normal daylight and material detail.
+ col=max(col,vec3(0.));
+ col=col/(1.+max(col-vec3(.86),vec3(0.))*.55);
  float horizon=1.-clamp(abs(normalize(w-eye).y)*2.,0.,1.);
  col+=.018*horizon*vec3(.88,.72,.47)*light;
  if(immersed>.5){
@@ -441,7 +467,11 @@ const View = (() => {
     for(let i=0;i<lamps.length;i++){
       const v=lamps[i], j=i*4;
       out[j]=v[0];out[j+1]=v[1];out[j+2]=v[2];
-      out[j+3]=.97+.03*Math.sin(time*5+v[0]*1.3+v[2]*.7);
+      // Two-unit bands carry light type without extra uniforms/attributes.
+      const kind=v.block===29||v.block===30?1:v.block===13||v.block===67?2:v.block===136?3:0;
+      const phase=time*5+v[0]*1.3+v[2]*.7;
+      const flicker=kind===1?1:kind===2?.99+.01*Math.sin(phase):kind===3?.93+.07*Math.sin(phase):.97+.03*Math.sin(phase);
+      out[j+3]=kind*2+flicker;
     }
     return out.subarray(0,lamps.length*4);
   }
@@ -490,10 +520,11 @@ const View = (() => {
   function tint(g,underwater,depth=0) {
     const sun = Math.sin((g.time - 0.25) * Math.PI * 2),
       l = Voxel.clip((sun + 0.4) / 0.76, 0, 1),
-      warm = 1 - Math.min(1, Math.abs(sun) * 2.5);
+      warm = Math.max(0,1-Math.abs(sun)*2.5),
+      dusk = warm*warm;
     return {
       l,
-      c: underwater ? [.025+.03*l,.12+.27*l-.005*depth,.21+.29*l-.006*depth] : [0.125 + 0.55 * l + warm * 0.14, 0.18 + 0.61 * l - warm * 0.08, 0.29 + 0.55 * l - warm * 0.19],
+      c: underwater ? [.025+.03*l,.12+.27*l-.005*depth,.21+.29*l-.006*depth] : [.125+.55*l+dusk*.20,.18+.61*l-dusk*.035,.29+.55*l-dusk*.13],
     };
   }
   function chunkVisible(cx, cz, h, eye, r, u, f, px, py, base = 0) {
