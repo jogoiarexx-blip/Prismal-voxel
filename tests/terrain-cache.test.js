@@ -57,13 +57,13 @@ vm.runInContext(`
     }
     const s=Object.create(Game.Session.prototype);
     Object.assign(s,{p:{x:0,z:0},settings:{quality:0},pending:new Set(),chunks:new Map(),revs:new Map(),
-      lit:new Map(),lightCache:new Map(),renderer:{remove(){},install(){}},busy:true,job:{cx:0,cz:0,rev:0},
+      lit:new Map(),lightCache:new Map(),renderer:{remove(){},install(){}},chunkSlots:[{job:{cx:0,cz:0,rev:0}}],
       alive:true,ready:true,pump(){},relight(){}});
     s.stream(true);
     if(s.pending.has('0,0'))throw Error('duplicate job');
-    s.pending.add('0,0');s.received({cx:0,cz:0,rev:0,a:new Uint8Array(1)});
+    s.pending.add('0,0');s.received({cx:0,cz:0,rev:0,a:new Uint8Array(1)},s.chunkSlots[0]);
     if(s.pending.has('0,0'))throw Error('duplicate remains');
-    s.revs.set('0,0',1);s.received({cx:0,cz:0,rev:0,a:new Uint8Array(1)});
+    s.revs.set('0,0',1);s.received({cx:0,cz:0,rev:0,a:new Uint8Array(1)},s.chunkSlots[0]);
     if(!s.pending.has('0,0'))throw Error('stale revision not retried');
     return {cases,values,lightCases,streamTests:3};
   })();
