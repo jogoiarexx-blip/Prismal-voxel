@@ -165,8 +165,13 @@ const View = (() => {
  // Handcrafted stations share the original palette but have distinct grain,
  // fine seams and hardware highlights, with no texture downloads.
  if(m==8.||m==68.||m==12.||m==83.||m==84.){
-   float grain=sin(uv.x*32.+sin(uv.y*7.)*.9);
-   col*=.965+.035*grain;
+   // Reuse the existing palette and shared world-space noise for all timber.
+   vec2 plankUV=uv*vec2(1.,3.);
+   float row=floor(plankUV.y);
+   float grain=quality>0.?sin(uv.x*32.+sin(uv.y*7.)*.9):pix*2.-1.;
+   float board=rnd(vec2(floor(plankUV.x+row*.37),row));
+   col*=.88+.19*board+.035*grain;
+   col*=mix(.73,1.,smoothstep(.015,.075,fract(plankUV.y)));
    if(m==12.&&f==2.&&fract(uv.x*4.)<.035)col*=.74;
    if(m==83.&&f==5.&&abs(fract(uv.x*2.)-.5)<.025)col*=.70;
    if(m==84.&&f!=2.&&fract(uv.x*4.)<.04)col*=.78;
@@ -192,7 +197,19 @@ const View = (() => {
  }
  if(m==14.&&f==4.&&fract(w.x)>.18&&fract(w.x)<.82&&fract(w.y)>.25&&fract(w.y)<.6)col*=.32;
  if(m==20.||m==26.){if(fract(uv.y*2.)<.08||fract(uv.x+floor(uv.y*2.)*.5)<.05)col*=.65;}
- if(m==16.||m==56.){alpha=.28;if(min(fract(uv.x),fract(uv.y))<.045)alpha=.7;}
+ if(m==16.||m==56.){
+   // Same transparent material for windows, doors and standalone glass.
+   float border=min(min(fract(uv.x),1.-fract(uv.x)),min(fract(uv.y),1.-fract(uv.y)));
+   float grazing=1.-clamp(abs(dot(normalize(eye-w),f<2.?vec3(1.,0.,0.):f<4.?vec3(0.,1.,0.):vec3(0.,0.,1.))),0.,1.);
+   alpha=.20+.18*grazing;
+   col=mix(color(m),sky,.24+.25*grazing);
+   if(border<.045){alpha=max(alpha,.62);col*=1.10;}
+   if(quality>0.){
+     float streak=abs(fract(uv.x*.9+uv.y*.55)-.5);
+     col=mix(col,vec3(.86,.95,.96),.22*(1.-smoothstep(.02,.065,streak)));
+   }
+   pat*=.15;
+ }
  if(m==7.){
    // Existing AO float carries depth and four shoreline directions on water tops.
    float code=f==2.?floor(amb-.1):0.;
@@ -277,6 +294,7 @@ const View = (() => {
    col*=.77+.29*ridge+.07*rnd(vec2(floor(tileUV.x+row*.5),row));
    col*=mix(.66,1.,lip)*mix(.77,1.,smoothstep(.018,.07,edge));
    col+=vec3(.075,.035,.014)*smoothstep(.80,.96,tileY);
+   col*=.94+.12*large;
    pat*=.58;
  }
  if(m==66.){
@@ -289,8 +307,38 @@ const View = (() => {
    pat*=.65;
  }
  if(m==75.){
-   col*=.98+.025*sin(uv.x*10.+sin(uv.y*5.));
-   pat*=.23;
+   col*=.94+.10*large;
+   if(quality>0.)col*=.985+.015*sin(uv.x*10.+sin(uv.y*5.));
+   pat*=.25;
+ }
+ // Shared fabric treatment for cushions, blankets and carpets, using existing
+ // materials rather than separate textures for each piece of furniture.
+ if(m==87.||m==88.||m==115.||m==123.){
+   float stitch=step(.5,fract(uv.x*12.))*step(.5,fract(uv.y*12.));
+   col*=.90+.12*large+.035*stitch;
+   if(m==88.&&f==2.){
+     vec2 q=abs(fract(uv*2.)-.5);
+     float border=abs(max(q.x,q.y)-.41);
+     col=mix(col,col*.70,1.-smoothstep(.015,.055,border));
+   }
+   pat*=.35;
+ }
+ if(m==48.||m==20.){
+   vec2 masonry=uv*vec2(2.,3.);
+   float row=floor(masonry.y);
+   vec2 tile=fract(masonry+vec2(row*.5,0.));
+   float edge=min(min(tile.x,1.-tile.x),min(tile.y,1.-tile.y));
+   vec3 stone=color(m)*(.83+.29*rnd(vec2(floor(masonry.x+row*.5),row)));
+   col=mix(vec3(.36,.37,.35),stone,smoothstep(.025,.072,edge));
+   pat*=.48;
+ }
+ if(m==57.||m==58.||m==59.||m==60.||m==61.||m==62.||m==63.||m==64.){
+   col*=.91+.16*large;
+   pat*=.44;
+ }
+ if(m==76.){
+   col=mix(col*.72,col*1.20,smoothstep(.22,.85,large));
+   pat*=.22;
  }
  if(m==91.){
    if(f==2.||f==3.){
@@ -308,6 +356,8 @@ const View = (() => {
    float edge=min(min(tile.x,1.-tile.x),min(tile.y,1.-tile.y));
    col=color(74.)*(.89+.16*rnd(floor(uv*2.)));
    col*=mix(.62,1.,smoothstep(.018,.08,edge));
+   col*=.94+.09*large;
+   pat*=.50;
  }
  if(m==73.){if(fract(uv.x*5.)<.05)col*=.7;pat*=.7;}
  if(m==67.){col=mix(col,vec3(1.,.82,.43),.36);pat*=.3;}
