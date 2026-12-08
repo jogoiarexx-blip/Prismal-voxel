@@ -1191,7 +1191,7 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.34',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.35',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
@@ -2018,7 +2018,7 @@
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.34 · ' +
+        'PRISMA 0.9.35 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +
