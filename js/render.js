@@ -360,6 +360,20 @@ const View = (() => {
       c: underwater ? [0.055,0.41,0.51] : [0.125 + 0.55 * l + warm * 0.14, 0.18 + 0.61 * l - warm * 0.08, 0.29 + 0.55 * l - warm * 0.19],
     };
   }
+  function chunkVisible(cx, cz, h, eye, r, u, f, px, py) {
+    // Conservative bounds include decorative geometry near chunk edges.
+    const x = cx * 16 + 8 - eye[0], y = h * .5 - eye[1], z = cz * 16 + 8 - eye[2];
+    const ey = h * .5 + 2;
+    function outside(a, b, c) {
+      return a*x + b*y + c*z + 9*Math.abs(a) + ey*Math.abs(b) + 9*Math.abs(c) < -0.01;
+    }
+    if (outside(f[0], f[1], f[2])) return false;
+    for (const sign of [-1, 1]) {
+      if (outside(f[0]+sign*px*r[0], f[1]+sign*px*r[1], f[2]+sign*px*r[2])) return false;
+      if (outside(f[0]+sign*py*u[0], f[1]+sign*py*u[1], f[2]+sign*py*u[2])) return false;
+    }
+    return true;
+  }
   class GLRender {
     constructor(canvas, gl) {
       this.canvas = canvas;
@@ -370,6 +384,8 @@ const View = (() => {
       this.meshes = new Map();
       this.bg = this.buffer(new Float32Array([-1, -1, 3, -1, -1, 3]));
       this.entities = gl.createBuffer();
+      this.entityVertices = [];
+      this.entityStaging = new Float32Array(0);
       this.outline = gl.createBuffer();
       gl.enable(gl.DEPTH_TEST);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -425,6 +441,7 @@ const View = (() => {
         { l, c: sky } = tint(g,underwater),
         py = 1 / Math.tan((settings.fov * Math.PI) / 360),
         self = this;
+      const px = (py * he) / wi;
       const glow = g.lights(30).length ? 1 : 0;
       function use(p) {
         gl.useProgram(p.prog);
@@ -432,7 +449,7 @@ const View = (() => {
         gl.uniform3fv(p.u.U, u);
         gl.uniform3fv(p.u.F, f);
         gl.uniform3fv(p.u.eye, eye);
-        gl.uniform2f(p.u.proj, (py * he) / wi, py);
+        gl.uniform2f(p.u.proj, px, py);
         gl.uniform1f(p.u.time, settings.motion ? g.elapsed : 0);
         gl.uniform1f(p.u.day, g.time);
         gl.uniform1f(p.u.light, l);
@@ -469,13 +486,12 @@ const View = (() => {
       this.calls = 1;
       this.tris = 1;
       for (const m of this.meshes.values()) {
-        const dx = m.cx * 16 + 8 - eye[0],
-          dz = m.cz * 16 + 8 - eye[2];
-        if (f[0] * dx + f[2] * dz < -19 && Math.abs(g.p.pitch) < 0.65) continue;
+        if (!chunkVisible(m.cx, m.cz, Voxel.H, eye, r, u, f, px, py)) continue;
         visible.push(m);
         geom(m.s, m.ns);
       }
-      let ent = [];
+      const ent = this.entityVertices;
+      ent.length = 0;
       // Explorer model shared by local 3rd person and the remote P2P player.
       // Distinct torso, arms, boots, visor and pack; all procedural and batched.
       function explorerAvatar(p,remote=false) {
@@ -740,7 +756,14 @@ const View = (() => {
       }
       if (ent.length) {
         gl.bindBuffer(gl.ARRAY_BUFFER, this.entities);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ent), gl.DYNAMIC_DRAW);
+        if (this.entityStaging.length < ent.length) {
+          let capacity = Math.max(4096, this.entityStaging.length);
+          while (capacity < ent.length) capacity *= 2;
+          this.entityStaging = new Float32Array(capacity);
+          gl.bufferData(gl.ARRAY_BUFFER, this.entityStaging.byteLength, gl.DYNAMIC_DRAW);
+        }
+        this.entityStaging.set(ent);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.entityStaging.subarray(0, ent.length));
         geom(this.entities, ent.length / 6);
       }
       gl.enable(gl.BLEND);
