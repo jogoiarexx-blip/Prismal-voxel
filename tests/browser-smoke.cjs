@@ -42,7 +42,27 @@ const server=http.createServer(async(req,res)=>{
           const error=renderer.gl.getError();
           if(error!==renderer.gl.NO_ERROR)throw Error('GL error '+error);
           if(!renderer.meshes.size||!renderer.meshBytes||renderer.calls<2)throw Error('No terrain rendered');
-          out.push({experimental,meshBytes:renderer.meshBytes,drawCalls:renderer.calls});
+          // Render an isolated pond with shallow/deep columns and a bank.
+          const cache=new Map();
+          for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)cache.set(Voxel.key(x,z),{a:new Uint8Array(Voxel.H*256),top:75});
+          const blocks=cache.get('0,0').a;
+          for(let x=0;x<16;x++)for(let z=0;z<16;z++){
+            blocks[Voxel.idx(x,60,z)]=3;
+            for(let y=61;y<= (x<4?61:67);y++)blocks[Voxel.idx(x,y,z)]=7;
+          }
+          const pond=Voxel.makeJob({cx:0,cz:0,seed:1,edits:{},sites:[],generator:5,rev:1,
+            ...(experimental?{sections:Array.from({length:Voxel.sectionCount},(_,i)=>i)}:{})},cache);
+          renderer.reset();renderer.install('0,0',pond);
+          session.chunks.set('0,0',{a:pond.a});
+          session.time=.5;session.p.x=8;session.p.z=8;session.p.y=68;session.p.pitch=-.7;
+          session.previousEye=session.eye();
+          for(const quality of [0,1,2]){
+            settings.quality=quality;renderer.draw(session,settings,1);
+            if(renderer.gl.getError()!==renderer.gl.NO_ERROR)throw Error('Water surface GL error');
+          }
+          session.p.y=62;session.previousEye=session.eye();renderer.draw(session,settings,1);
+          if(renderer.gl.getError()!==renderer.gl.NO_ERROR)throw Error('Underwater GL error');
+          out.push({experimental,meshBytes:renderer.meshBytes,drawCalls:renderer.calls,water:true});
         }finally{session.stop();renderer.canvas.remove();}
       }
       return out;
