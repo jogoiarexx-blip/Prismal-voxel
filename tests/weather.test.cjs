@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),V=require('../js/world.js');
 const src=fs.readFileSync('js/render.js','utf8');
-const {weatherAt,rainVertices}=new Function('Voxel',src.slice(src.indexOf('  function weatherAt('),src.indexOf('  function solarVector('))+'\nreturn {weatherAt,rainVertices};')(V);
+const {weatherAt,rainVertices,rainRoof}=new Function('Voxel',src.slice(src.indexOf('  function weatherAt('),src.indexOf('  function solarVector('))+'\nreturn {weatherAt,rainVertices,rainRoof};')(V);
 let samples=0,storms=0;
 for(let seed=1;seed<=10;seed++)for(let elapsed=0;elapsed<=1800;elapsed+=3){
  const g={seed,elapsed};const w=weatherAt(g,{});assert(w.every(v=>Number.isFinite(v)&&v>=0&&v<=1));
@@ -22,4 +22,12 @@ for(let q=0;q<3;q++){
  assert.equal(rainVertices(g,eye,q,[0,0,0,0],out),0);
  assert.equal(rainVertices({...g,get:()=>-1},eye,q,[1,1,0,1],out),0);
 }
+const chunk={a:new Uint8Array(V.H*256)},cache=new WeakMap(),revs=new Map(),chunks=new Map([['0,0',chunk]]);
+const world={chunks,revs,get(x,y,z){return chunk.a[V.idx(x&15,y,z&15)]||0}};
+assert.equal(rainRoof(world,8,8,cache),-1);
+chunk.a[V.idx(8,80,8)]=3;revs.set('0,0',1);
+assert.equal(rainRoof(world,8,8,cache),80);
+assert.equal(rainVertices({...world,seed:12,elapsed:25},eye,2,[1,1,0,1],out,cache),0);
+chunk.a[V.idx(8,80,8)]=0;revs.set('0,0',2);
+assert.equal(rainRoof(world,8,8,cache),-1);
 console.log('PASS weather:',samples,'samples,',storms,'storm samples, quality limits, roof exclusion and disabled mode');
