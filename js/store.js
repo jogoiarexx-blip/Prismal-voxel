@@ -55,6 +55,7 @@ const Saves = (() => {
     sectionMeshes: false,
     mobLOD: false,
     terrainLOD: false,
+    weatherEffects: true,
     fov: 75,
     sensitivity: 1,
     touchSensitivity: 1.15,
