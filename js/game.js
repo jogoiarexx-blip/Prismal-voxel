@@ -129,6 +129,8 @@ const Game = (() => {
       this.chunks = new Map();
       this.revs = new Map();
       this.lit = new Map();
+      this.lightCache = new Map();
+      this.lightCachePosition = null;
       this.keys = new Set();
       this.touchMove = { forward: 0, side: 0 };
       this.moveSpeed = 0;
@@ -197,6 +199,7 @@ const Game = (() => {
         if (Math.abs(x - cx) > r + 1 || Math.abs(z - cz) > r + 1) {
           this.chunks.delete(k);
           this.lit.delete(k);
+          this.lightCache.clear();
           this.renderer.remove(k);
         }
       }
@@ -204,7 +207,9 @@ const Game = (() => {
         for (let x = -r; x <= r; x++) {
           if (x * x + z * z > (r + 0.4) ** 2) continue;
           const k = key(cx + x, cz + z);
-          if (!this.chunks.has(k)) this.pending.add(k);
+          const inFlight = this.busy && this.job && key(this.job.cx, this.job.cz) === k &&
+            this.job.rev === (this.revs.get(k) || 0);
+          if (!this.chunks.has(k) && !inFlight) this.pending.add(k);
         }
       this.pump();
     }
@@ -251,6 +256,7 @@ const Game = (() => {
       const k = key(r.cx, r.cz);
       if (Math.abs(r.cx - this.cx) <= this.radius + 1 && Math.abs(r.cz - this.cz) <= this.radius + 1) {
         if (r.rev === (this.revs.get(k) || 0)) {
+          this.pending.delete(k); // A matching revision already satisfies this request.
           this.chunks.set(k, { a: r.a });
           this.renderer.install(k, r);
           this.relight(k);
@@ -273,19 +279,31 @@ const Game = (() => {
           arr.push(position);
         }
       this.lit.set(k, arr);
+      this.lightCache.clear();
     }
     lights(block = null) {
-      let found = [];
-      for (let arr of this.lit.values())
-        for (let v of arr) {
-          if (block !== null && v.block !== block) continue;
-          const d = (v[0] - this.p.x) ** 2 + (v[1] - this.p.y) ** 2 + (v[2] - this.p.z) ** 2;
-          if (d < 42 ** 2) found.push([d, v]);
-        }
-      return found
-        .sort((a, b) => a[0] - b[0])
-        .slice(0, 8)
-        .map((i) => i[1]);
+      // Exact position cache: never quantize distance or change lighting as the player moves.
+      const {x,y,z} = this.p;
+      const pos = this.lightCachePosition;
+      if (!pos || pos[0] !== x || pos[1] !== y || pos[2] !== z) {
+        this.lightCache.clear();
+        this.lightCachePosition = [x,y,z];
+      }
+      if (this.lightCache.has(block)) return this.lightCache.get(block);
+      const nearest = [];
+      for (const arr of this.lit.values()) for (const v of arr) {
+        if (block !== null && v.block !== block) continue;
+        const d = (v[0]-x)**2 + (v[1]-y)**2 + (v[2]-z)**2;
+        if (d >= 42**2 || (nearest.length === 8 && d >= nearest[7][0])) continue;
+        // Stable bounded insertion preserves the original tie order.
+        let i = nearest.length;
+        while (i > 0 && nearest[i-1][0] > d) i--;
+        nearest.splice(i,0,[d,v]);
+        if (nearest.length > 8) nearest.pop();
+      }
+      const result = nearest.map(i => i[1]);
+      this.lightCache.set(block, result);
+      return result;
     }
     get(x, y, z, barrier = false) {
       if (y < 0) return 3;
