@@ -1189,7 +1189,8 @@ const Voxel = (() => {
         cache.delete(k);
       }
       cache.set(k, raw);
-      if (cache.size > 175) cache.delete(cache.keys().next().value);
+      const limit = Math.max(9, Math.min(175, Math.trunc(job.cacheLimit) || 175));
+      while (cache.size > limit) cache.delete(cache.keys().next().value);
       terrainHeights(raw);
       let { a, top, ht, roof } = raw;
       const changes = edits[k];
