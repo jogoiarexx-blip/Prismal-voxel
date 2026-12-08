@@ -113,6 +113,9 @@ const View = (() => {
      if(quality>0.){
        float seam=1.-smoothstep(.035,.12,fract(uv.x*5.+(large-.5)*.18));
        col*=1.-.16*seam;
+       vec2 knotUV=fract(uv*vec2(1.,.5))-.5;
+       float knot=max(abs(knotUV.x)*1.8,abs(knotUV.y));
+       col*=1.-.16*(1.-smoothstep(.035,.16,knot))*step(.76,cell);
      }
    }
  }
@@ -121,11 +124,19 @@ const View = (() => {
    vec3 shadeLeaf=m==6.?vec3(.20,.39,.14):vec3(.14,.33,.29);
    vec3 tipLeaf=m==6.?vec3(.47,.66,.22):vec3(.29,.55,.43);
    col=mix(shadeLeaf,tipLeaf,smoothstep(.19,.83,cluster));
+   // Stable canopy tint across all faces of the same leaf block.
+   vec3 inward=f==0.?vec3(-.01,0.,0.):f==1.?vec3(.01,0.,0.):f==2.?vec3(0.,-.01,0.):f==3.?vec3(0.,.01,0.):f==4.?vec3(0.,0.,-.01):vec3(0.,0.,.01);
+   vec3 leafCell=floor(w+inward);
+   float canopy=rnd(leafCell.xz+vec2(leafCell.y*13.7,leafCell.y*3.1));
+   col*=.86+.28*canopy;
    col*=.91+.16*pix;pat*=.52;
    if(quality>0.){
      float leafEdge=smoothstep(.48,.85,cluster);
      col+=leafEdge*vec3(.045,.058,.018)*(f==2.?1.:.6);
      col*=.95+.10*cell;
+     vec2 leafUV=abs(fract(uv*4.)-.5);
+     float vein=1.-smoothstep(.025,.09,abs(leafUV.x-leafUV.y*.68));
+     col+=vec3(.038,.047,.012)*vein*smoothstep(.24,.80,cluster);
    }
  }
  if(m==19.){
@@ -218,7 +229,11 @@ const View = (() => {
    col*=.91+.15*cell;pat*=.40;
  }
  if(m==81.||m==82.){
-   col=mix(color(m)*.77,color(m)*1.18,smoothstep(.12,.85,pix));pat*=.25;
+   vec3 flowerBase=color(m);
+   float variant=rnd(floor(w.xz));
+   if(m==81.)flowerBase=mix(flowerBase,variant>.5?vec3(.95,.52,.26):vec3(.98,.82,.53),.55);
+   else flowerBase=mix(flowerBase,variant>.5?vec3(.63,.56,.88):vec3(.60,.91,.79),.55);
+   col=mix(flowerBase*.77,flowerBase*1.18,smoothstep(.12,.85,pix));pat*=.25;
  }
  if(m==31.){vec2 tile=abs(fract(uv)-.5);float ring=abs(tile.x+tile.y-.29);col=mix(color(31.),vec3(.84,.62,.29),1.-smoothstep(.022,.045,ring));}
  if(m==28.||m==29.||m==30.){
