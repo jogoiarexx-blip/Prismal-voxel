@@ -552,12 +552,35 @@ const View = (() => {
     }
     return [rain,cloud,flash,haze];
   }
-  function rainVertices(g,eye,quality,weather,out) {
+  // Cache roof height per loaded chunk/revision. Edits mutate voxel arrays,
+  // so a changed revision invalidates the corresponding cached columns.
+  function rainRoof(g,x,z,cache) {
+    const k=Voxel.key(x>>4,z>>4),chunk=g.chunks?.get(k);
+    if(!chunk||!cache){
+      for(let y=Voxel.H-1;y>=0;y--)if(Voxel.blocks[g.get(x,y,z)]?.solid)return y;
+      return -1;
+    }
+    const rev=g.revs?.get(k)||0;
+    let entry=cache.get(chunk);
+    if(!entry||entry.rev!==rev){
+      entry={rev,heights:new Int16Array(256).fill(-2)};
+      cache.set(chunk,entry);
+    }
+    const i=(z&15)*16+(x&15);
+    let roof=entry.heights[i];
+    if(roof===-2){
+      roof=-1;
+      for(let y=Voxel.H-1;y>=0;y--)if(Voxel.blocks[chunk.a[y*256+i]]?.solid){roof=y;break;}
+      entry.heights[i]=roof;
+    }
+    return roof;
+  }
+  function rainVertices(g,eye,quality,weather,out,roofCache) {
     if(weather[0]<.07)return 0;
     const x0=Math.floor(eye[0]),y0=Math.floor(eye[1]),z0=Math.floor(eye[2]);
     // Do not draw rain around a sheltered camera or in an unloaded region.
     if(g.get(x0,y0,z0,true)<0)return 0;
-    for(let y=y0+1;y<Voxel.H;y++)if(Voxel.blocks[g.get(x0,y,z0)]?.solid)return 0;
+    if(rainRoof(g,x0,z0,roofCache)>y0)return 0;
     const count=Math.floor(([32,72,120][quality]||32)*weather[0]);
     const t=g.elapsed||0,seed=g.seed||0,fract=v=>v-Math.floor(v);
     const ax=Math.floor(eye[0]/4)*4,az=Math.floor(eye[2]/4)*4;
@@ -568,9 +591,7 @@ const View = (() => {
       const y=eye[1]-3+fract(Voxel.hash(i,47,seed^25)-t*(.85+.22*weather[0]))*11;
       const ix=Math.floor(x),iy=Math.floor(y),iz=Math.floor(z);
       if(g.get(ix,iy,iz,true)!==0||g.get(Math.floor(x+.10),Math.floor(y+.64),iz,true)!==0)continue;
-      let sheltered=false;
-      for(let yy=iy+1;yy<Voxel.H;yy++)if(Voxel.blocks[g.get(ix,yy,iz)]?.solid){sheltered=true;break;}
-      if(sheltered)continue;
+      if(rainRoof(g,ix,iz,roofCache)>iy)continue;
       out[n++]=x;out[n++]=y;out[n++]=z;
       out[n++]=x+.10;out[n++]=y+.64;out[n++]=z;
     }
@@ -668,6 +689,7 @@ const View = (() => {
       this.line = makeProgram(gl, lineV, lineF);
       this.rainP = makeProgram(gl,lineV,rainF);
       this.rainStaging = new Float32Array(120*6);
+      this.rainRoofCache = new WeakMap();
       this.meshes = new Map();
       this.activeAttributes = new Set();
       this.meshBytes=0;
@@ -753,6 +775,7 @@ const View = (() => {
     }
     reset() {
       this.clearAttributes();
+      this.rainRoofCache = new WeakMap();
       for (let k of this.meshes.keys()) this.remove(k);
     }
     attr(loc, size, stride, off) {
@@ -1148,7 +1171,7 @@ const View = (() => {
       // A single depth-tested line batch, only outdoors and when motion is enabled.
       this.rainDrops=0;
       if(!underwater&&settings.motion!==false&&weather[0]>.07){
-        const n=rainVertices(g,eye,settings.quality,weather,this.rainStaging);
+        const n=rainVertices(g,eye,settings.quality,weather,this.rainStaging,this.rainRoofCache);
         if(n){
           use(this.rainP);gl.bindBuffer(gl.ARRAY_BUFFER,this.rainBuffer);
           gl.bufferData(gl.ARRAY_BUFFER,this.rainStaging.subarray(0,n),gl.DYNAMIC_DRAW);
