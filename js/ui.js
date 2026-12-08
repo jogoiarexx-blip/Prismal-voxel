@@ -1029,6 +1029,9 @@
         bindCanvas(renderer.canvas);
       }
       if (g) g.stop();
+      renderer.dynamicScale = 1;
+      fps = 60;
+      lastMobilePerfAt = performance.now();
       home.hidden = true;
       game.hidden = false;
       g = new Game.Session(rec, renderer, settings, toast, signal);
@@ -1280,6 +1283,7 @@
       'options',
       'Opções',
       '<label class="field">Qualidade gráfica<select id="quality"><option value="0">Baixa · menor distância de visão</option><option value="1">Média · água e vegetação animadas</option><option value="2">Alta · maior distância de visão</option></select></label>' +
+        '<label class="checkline"><input id="desktopDynamicResolution" type="checkbox"> Resolução dinâmica no PC (priorizar FPS)</label>' +
         slider('recuo', 'Distância da câmera externa', 2, 6, 0.1, settings.recuo || 3.7, ' m') +
         slider('fov', 'Campo de visão', 55, 100, 1, settings.fov, '°') +
         slider('sensitivity', 'Sensibilidade do mouse', 0.35, 2.5, 0.05, settings.sensitivity, '×') +
@@ -1308,6 +1312,7 @@
       ['audioCheck', 'sound'],
       ['noFlash', 'noFlash'],
       ['motion', 'motion'],
+      ['desktopDynamicResolution', 'desktopDynamicResolution'],
       ['thirdPerson', 'thirdPerson'],
       ['invert', 'invert'],
       ['autoJump', 'autoJump'],
@@ -1319,6 +1324,8 @@
       input.checked = settings[prop];
       input.onchange = () => {
         settings[prop] = input.checked;
+        if (prop === 'desktopDynamicResolution' && renderer && !input.checked &&
+            !document.body.classList.contains('touchgame')) renderer.dynamicScale = 1;
         Sound.start();
         savePrefs();
         if (prop === 'sound') Sound.play('ui', settings);
@@ -2650,13 +2657,12 @@
       lastEmergencyAt=now;
       emergencyCheckpoint();
     }
-    // Mobile dynamic resolution: never lower the selected quality setting;
-    // just temporarily render fewer pixels when FPS remains low.
-    if(document.body.classList.contains('touchgame') && now-lastMobilePerfAt>4500) {
+    // Adjust pixel count only, never world detail. Desktop requires opt-in.
+    const mobile = document.body.classList.contains('touchgame');
+    if (renderer.type === 'WebGL' && (mobile || settings.desktopDynamicResolution) &&
+        !document.hidden && now-lastMobilePerfAt>4500) {
       lastMobilePerfAt=now;
-      const current=renderer.dynamicScale || 1;
-      renderer.dynamicScale=fps<27 ? Math.max(.72,current-.08) :
-        fps>48 ? Math.min(1,current+.04) : current;
+      renderer.dynamicScale=PrismaPerf.nextRenderScale(renderer.dynamicScale || 1,fps,mobile);
     }
     if (mouseActive && (edgeX || edgeY) && !document.pointerLockElement)
       g.look(edgeX * 820 * dt, edgeY * 590 * dt);
