@@ -33,6 +33,15 @@ const PrismaPerf = (() => {
       };
     }
   }
-  return { FrameHistory };
+  // Desktop is opt-in. Hysteresis prevents frequent canvas reallocations.
+  function nextRenderScale(current, fps, mobile) {
+    current = Number.isFinite(current) ? Math.max(.72, Math.min(1,current)) : 1;
+    if (!Number.isFinite(fps) || fps <= 0) return current;
+    const low = mobile ? 27 : 45, high = mobile ? 48 : 58;
+    if (fps < low) return Math.max(.72, current-.08);
+    if (fps > high) return Math.min(1, current+.04);
+    return current;
+  }
+  return { FrameHistory, nextRenderScale };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = PrismaPerf;

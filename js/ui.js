@@ -1029,6 +1029,9 @@
         bindCanvas(renderer.canvas);
       }
       if (g) g.stop();
+      renderer.dynamicScale = 1;
+      fps = 60;
+      lastMobilePerfAt = performance.now();
       home.hidden = true;
       game.hidden = false;
       g = new Game.Session(rec, renderer, settings, toast, signal);
@@ -1188,14 +1191,18 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.33',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.34',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
       'Quadro médio: ' + perf.avgMs + ' ms · p95: ' + perf.p95Ms + ' ms · amostras: ' + perf.samples,
       'Resolução dinâmica: ' + Math.round((renderer.dynamicScale || 1) * 100) + '%',
+      'Subchunks: ' + (g.sectionMeshes ? 'ativos (experimental)' : 'desativados') + ' · regiões sujas: ' + (g.sectionDirty?.size || 0),
       'Draw calls: ' + renderer.calls + ' · triângulos: ' + renderer.tris,
-      'Chunks: ' + g.chunks.size + ' · jobs pendentes: ' + g.pending.size + ' · worker ocupado: ' + !!g.busy,
+      'GPU terreno: ' + (Number.isFinite(renderer.meshBytes)?(renderer.meshBytes/1048576).toFixed(2)+' MiB':'-') + ' · uploads de malha: ' + (renderer.meshUploads ?? '-') + ' · MiB transferidos: ' + (Number.isFinite(renderer.meshUploadedBytes)?(renderer.meshUploadedBytes/1048576).toFixed(2):'-'),
+      'LOD de animações distantes: ' + (settings.terrainLOD ? 'ativo' : 'desativado'),
+      'Criaturas: ' + g.mobs.length + ' · desenhadas: ' + (renderer.mobsDrawn ?? '-') + ' · fora da câmera: ' + (renderer.mobsCulled ?? '-') + ' · LOD: ' + (renderer.mobsLOD ?? '-'),
+      'Chunks: ' + g.chunks.size + ' · jobs pendentes: ' + g.pending.size + ' · workers: ' + g.chunkSlots.filter(s=>s.worker).length + ' · em processamento: ' + g.chunkSlots.filter(s=>s.job && !s.completed).length + ' · malhas na fila: ' + g.chunkResults.length,
       'Persistência: ' + editedRegions.length + ' regiões alteradas · ' + editedBlocks + ' blocos editados · ' + chestCount + ' baús',
       'XYZ: ' + [g.p.x,g.p.y,g.p.z].map(v=>Math.floor(v)).join(', ') + ' · chunk: ' + g.cx + ',' + g.cz,
       'Bioma: ' + ($('#biome').textContent || '-') + ' · seed: ' + g.meta.seed,
@@ -1280,6 +1287,10 @@
       'options',
       'Opções',
       '<label class="field">Qualidade gráfica<select id="quality"><option value="0">Baixa · menor distância de visão</option><option value="1">Média · água e vegetação animadas</option><option value="2">Alta · maior distância de visão</option></select></label>' +
+        '<label class="checkline"><input id="desktopDynamicResolution" type="checkbox"> Resolução dinâmica no PC (priorizar FPS)</label>' +
+        '<label class="checkline"><input id="sectionMeshes" type="checkbox"> Subchunks experimentais (reabra o mundo para aplicar)</label>' +
+        '<label class="checkline"><input id="mobLOD" type="checkbox"> Simplificar pequenos detalhes de criaturas distantes</label>' +
+        '<label class="checkline"><input id="terrainLOD" type="checkbox"> Reduzir animação de água e vegetação distantes</label>' +
         slider('recuo', 'Distância da câmera externa', 2, 6, 0.1, settings.recuo || 3.7, ' m') +
         slider('fov', 'Campo de visão', 55, 100, 1, settings.fov, '°') +
         slider('sensitivity', 'Sensibilidade do mouse', 0.35, 2.5, 0.05, settings.sensitivity, '×') +
@@ -1308,6 +1319,10 @@
       ['audioCheck', 'sound'],
       ['noFlash', 'noFlash'],
       ['motion', 'motion'],
+      ['desktopDynamicResolution', 'desktopDynamicResolution'],
+      ['sectionMeshes', 'sectionMeshes'],
+      ['mobLOD', 'mobLOD'],
+      ['terrainLOD', 'terrainLOD'],
       ['thirdPerson', 'thirdPerson'],
       ['invert', 'invert'],
       ['autoJump', 'autoJump'],
@@ -1319,6 +1334,8 @@
       input.checked = settings[prop];
       input.onchange = () => {
         settings[prop] = input.checked;
+        if (prop === 'desktopDynamicResolution' && renderer && !input.checked &&
+            !document.body.classList.contains('touchgame')) renderer.dynamicScale = 1;
         Sound.start();
         savePrefs();
         if (prop === 'sound') Sound.play('ui', settings);
@@ -1998,7 +2015,7 @@
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.33 · ' +
+        'PRISMA 0.9.34 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +
@@ -2650,13 +2667,12 @@
       lastEmergencyAt=now;
       emergencyCheckpoint();
     }
-    // Mobile dynamic resolution: never lower the selected quality setting;
-    // just temporarily render fewer pixels when FPS remains low.
-    if(document.body.classList.contains('touchgame') && now-lastMobilePerfAt>4500) {
+    // Adjust pixel count only, never world detail. Desktop requires opt-in.
+    const mobile = document.body.classList.contains('touchgame');
+    if (renderer.type === 'WebGL' && (mobile || settings.desktopDynamicResolution) &&
+        !document.hidden && now-lastMobilePerfAt>4500) {
       lastMobilePerfAt=now;
-      const current=renderer.dynamicScale || 1;
-      renderer.dynamicScale=fps<27 ? Math.max(.72,current-.08) :
-        fps>48 ? Math.min(1,current+.04) : current;
+      renderer.dynamicScale=PrismaPerf.nextRenderScale(renderer.dynamicScale || 1,fps,mobile);
     }
     if (mouseActive && (edgeX || edgeY) && !document.pointerLockElement)
       g.look(edgeX * 820 * dt, edgeY * 590 * dt);

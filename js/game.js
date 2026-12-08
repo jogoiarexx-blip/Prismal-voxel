@@ -110,6 +110,7 @@ const Game = (() => {
       this.chestRevisions = rec.chestRevisions || Object.create(null);
       this.guestProfiles = rec.guestProfiles || Object.create(null);
       this.mobs = rec.mobs || [];
+      this.mobTerrainCache = new WeakMap();
       // IDs survive saves and let the host address creatures without ambiguity.
       this.nextMobId = Math.max(1, ...this.mobs.map(m => Number.isSafeInteger(m.id) ? m.id + 1 : 1));
       this.mobs.forEach(m => { if (!Number.isSafeInteger(m.id) || m.id <= 0) m.id = this.nextMobId++; });
@@ -127,8 +128,12 @@ const Game = (() => {
       this.notify = notify;
       this.signal = signal;
       this.chunks = new Map();
+      this.sectionMeshes = renderer?.type==='WebGL' && settings.sectionMeshes===true;
+      this.sectionDirty = new Map();
       this.revs = new Map();
       this.lit = new Map();
+      this.lightCache = new Map();
+      this.lightCachePosition = null;
       this.keys = new Set();
       this.touchMove = { forward: 0, side: 0 };
       this.moveSpeed = 0;
@@ -148,7 +153,11 @@ const Game = (() => {
       this.damageCool = 0;
       this.paused = true;
       this.pending = new Set();
-      this.busy = false;
+      this.chunkSlots = [];
+      this.chunkResults = [];
+      this.chunkSchedule = null;
+      this.chunkFrame = null;
+      this.chunkTimer = null;
       this.alive = true;
       this.saveChain = Promise.resolve();
       this.dirtySave = false;
@@ -165,20 +174,44 @@ const Game = (() => {
       this.stream(true);
     }
     startWorker() {
-      if (location.protocol === 'file:' && !globalThis.PRISMA_WORKER) return;
-      try {
-        this.worker = new Worker(globalThis.PRISMA_WORKER || 'js/worker.js');
-        this.worker.onmessage = (e) => this.received(e.data);
-        this.worker.onerror = () => {
-          this.worker.terminate();
-          this.worker = null;
-          if (this.job) this.pending.add(key(this.job.cx, this.job.cz));
-          this.busy = false;
-          this.pump();
-        };
-      } catch {
-        this.worker = null;
+      const mobile = typeof document !== 'undefined' && document.body?.classList.contains('touchgame');
+      const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 0;
+      const count = !mobile && cores >= 6 && this.renderer.type === 'WebGL' ? 2 : 1;
+      const canWorker = typeof Worker !== 'undefined' &&
+        (typeof location === 'undefined' || location.protocol !== 'file:' || globalThis.PRISMA_WORKER);
+      for (let i=0; i<count && canWorker; i++) {
+        try {
+          const worker = new Worker(globalThis.PRISMA_WORKER || 'js/worker.js');
+          const slot = {worker, job:null, timer:null, completed:false};
+          this.chunkSlots.push(slot);
+          worker.onmessage = e => {
+            const job = slot.job, r = e.data;
+            if (!this.alive || !job || slot.completed || slot.worker !== worker) return;
+            if (!r || r.cx !== job.cx || r.cz !== job.cz || r.rev !== job.rev) {
+              this.workerFailed(slot);
+              return;
+            }
+            this.queueChunkResult(r,slot);
+          };
+          worker.onerror = () => this.workerFailed(slot);
+          worker.onmessageerror = () => this.workerFailed(slot);
+        } catch { break; }
       }
+      if (!this.chunkSlots.length) this.chunkSlots.push({worker:null,job:null,timer:null,completed:false});
+      this.chunkCacheLimit = Math.floor(175 / this.chunkSlots.length);
+    }
+    workerFailed(slot) {
+      if (!this.alive || !slot.worker) return;
+      slot.worker.terminate();
+      slot.worker = null;
+      if (!slot.completed && slot.job) {
+        this.pending.add(key(slot.job.cx,slot.job.cz));
+        slot.job = null;
+      }
+      this.pump();
+    }
+    chunkInFlight(k) {
+      return (this.chunkSlots || []).some(s => s.job && key(s.job.cx,s.job.cz) === k);
     }
     stream(force = false) {
       const cx = Math.floor(this.p.x / 16),
@@ -196,7 +229,9 @@ const Game = (() => {
         let [x, z] = k.split(',').map(Number);
         if (Math.abs(x - cx) > r + 1 || Math.abs(z - cz) > r + 1) {
           this.chunks.delete(k);
+          this.sectionDirty?.delete(k);
           this.lit.delete(k);
+          this.lightCache.clear();
           this.renderer.remove(k);
         }
       }
@@ -204,61 +239,103 @@ const Game = (() => {
         for (let x = -r; x <= r; x++) {
           if (x * x + z * z > (r + 0.4) ** 2) continue;
           const k = key(cx + x, cz + z);
-          if (!this.chunks.has(k)) this.pending.add(k);
+          if ((!this.chunks.has(k) || this.sectionDirty?.has(k)) && !Session.prototype.chunkInFlight.call(this,k)) this.pending.add(k);
         }
       this.pump();
     }
     pump() {
-      if (this.busy || !this.pending.size || !this.alive) return;
-      let best,
-        dist = Infinity;
-      for (let k of this.pending) {
-        let [x, z] = k.split(',').map(Number),
-          d = (x - this.cx) ** 2 + (z - this.cz) ** 2 - (this.chunks.has(k) ? 100 : 0);
-        if (d < dist) {
-          best = k;
-          dist = d;
+      if (!this.pending.size || !this.alive) return;
+      const workers = this.chunkSlots.filter(s=>s.worker);
+      const slots = workers.length ? workers : this.chunkSlots.slice(0,1);
+      for (const slot of slots) {
+        if (slot.job) continue;
+        // First spawn must be ready before parallel prefetch begins.
+        if (!this.ready && this.chunkSlots.some(s=>s.job)) break;
+        let best, dist = Infinity;
+        for (const k of this.pending) {
+          if (this.chunkInFlight(k)) continue;
+          const [x,z] = k.split(',').map(Number);
+          let d = (x-this.cx)**2+(z-this.cz)**2-(this.chunks.has(k)?100:0);
+          if (x===this.cx && z===this.cz && !this.chunks.has(k)) d=-Infinity;
+          if (d<dist) {best=k;dist=d;}
+        }
+        if (best===undefined) break;
+        this.pending.delete(best);
+        const [cx,cz]=best.split(',').map(Number), edits={};
+        for(let z=cz-1;z<=cz+1;z++) for(let x=cx-1;x<=cx+1;x++){
+          const k=key(x,z);
+          if(this.edits[k]) edits[k]={...this.edits[k]};
+        }
+        const job={cx,cz,rev:this.revs.get(best)||0,seed:this.seed,edits,
+          generator:this.generator,sites:this.sites,cacheLimit:this.chunkCacheLimit};
+        if (this.sectionMeshes) {
+          const mask=this.chunks.get(best)?.sectioned ? (this.sectionDirty.get(best)||Voxel.allSections) : Voxel.allSections;
+          job.sections=Array.from({length:Voxel.sectionCount},(_,i)=>i).filter(i=>mask&(1<<i));
+        }
+        slot.job=job;
+        slot.completed=false;
+        if (slot.worker) {
+          try { slot.worker.postMessage(job); }
+          catch { this.workerFailed(slot); }
+        } else {
+          slot.timer=setTimeout(()=>{
+            slot.timer=null;
+            if(this.alive && slot.job===job) this.queueChunkResult(Voxel.makeJob(job,this.cache),slot);
+          },8);
         }
       }
-      this.pending.delete(best);
-      const [cx, cz] = best.split(',').map(Number),
-        edits = {};
-      for (let z = cz - 1; z <= cz + 1; z++)
-        for (let x = cx - 1; x <= cx + 1; x++) {
-          let k = key(x, z);
-          if (this.edits[k]) edits[k] = this.edits[k];
-        }
-      const job = {
-        cx,
-        cz,
-        rev: this.revs.get(best) || 0,
-        seed: this.seed,
-        edits,
-        generator: this.generator,
-        sites: this.sites,
-      };
-      this.job = job;
-      this.busy = true;
-      if (this.worker) this.worker.postMessage(job);
-      else
-        setTimeout(() => {
-          if (this.alive) this.received(Voxel.makeJob(job, this.cache));
-        }, 8);
     }
-    received(r) {
-      if (!this.alive) return;
-      this.busy = false;
-      const k = key(r.cx, r.cz);
-      if (Math.abs(r.cx - this.cx) <= this.radius + 1 && Math.abs(r.cz - this.cz) <= this.radius + 1) {
-        if (r.rev === (this.revs.get(k) || 0)) {
-          this.chunks.set(k, { a: r.a });
-          this.renderer.install(k, r);
+    queueChunkResult(r,slot) {
+      if(!this.alive || !slot.job || slot.completed) return;
+      slot.completed=true;
+      if(!this.ready || this.renderer.type!=='WebGL' || typeof requestAnimationFrame!=='function' ||
+         (typeof document!=='undefined' && document.hidden)) {
+        this.received(r,slot);
+        return;
+      }
+      this.chunkResults.push({r,slot});
+      this.scheduleChunkUpload();
+    }
+    scheduleChunkUpload() {
+      if(this.chunkSchedule || !this.chunkResults.length || !this.alive)return;
+      const token={};
+      this.chunkSchedule=token;
+      const flush=()=>{if(this.chunkSchedule===token)this.flushChunkResult();};
+      this.chunkFrame=requestAnimationFrame(flush);
+      this.chunkTimer=setTimeout(flush,120);
+    }
+    flushChunkResult() {
+      if(this.chunkFrame!==null && typeof cancelAnimationFrame==='function')cancelAnimationFrame(this.chunkFrame);
+      clearTimeout(this.chunkTimer);
+      this.chunkFrame=this.chunkTimer=this.chunkSchedule=null;
+      if(!this.alive || !this.chunkResults.length)return false;
+      // Prefer the player's current chunk, then the nearest result.
+      let best=0,dist=Infinity;
+      for(let i=0;i<this.chunkResults.length;i++){
+        const {r}=this.chunkResults[i], d=(r.cx-this.cx)**2+(r.cz-this.cz)**2;
+        if(d<dist){dist=d;best=i;}
+      }
+      const {r,slot}=this.chunkResults.splice(best,1)[0];
+      this.received(r,slot);
+      this.scheduleChunkUpload();
+      return true;
+    }
+    received(r,slot) {
+      if(!this.alive)return;
+      if (slot) {slot.job=null;slot.completed=false;}
+      const k=key(r.cx,r.cz);
+      if(Math.abs(r.cx-this.cx)<=this.radius+1 && Math.abs(r.cz-this.cz)<=this.radius+1){
+        if(r.rev===(this.revs.get(k)||0)){
+          this.pending.delete(k);
+          this.chunks.set(k,{a:r.a,sectioned:Array.isArray(r.sections)});
+          this.sectionDirty?.delete(k);
+          this.renderer.install(k,r);
           this.relight(k);
-          if (!this.ready && this.chunks.has(key(this.cx, this.cz))) {
-            this.ready = true;
+          if(!this.ready && this.chunks.has(key(this.cx,this.cz))){
+            this.ready=true;
             this.signal('ready');
           }
-        } else this.pending.add(k);
+        }else this.pending.add(k);
       }
       this.pump();
     }
@@ -273,25 +350,41 @@ const Game = (() => {
           arr.push(position);
         }
       this.lit.set(k, arr);
+      this.lightCache.clear();
     }
     lights(block = null) {
-      let found = [];
-      for (let arr of this.lit.values())
-        for (let v of arr) {
-          if (block !== null && v.block !== block) continue;
-          const d = (v[0] - this.p.x) ** 2 + (v[1] - this.p.y) ** 2 + (v[2] - this.p.z) ** 2;
-          if (d < 42 ** 2) found.push([d, v]);
-        }
-      return found
-        .sort((a, b) => a[0] - b[0])
-        .slice(0, 8)
-        .map((i) => i[1]);
+      // Exact position cache: never quantize distance or change lighting as the player moves.
+      const {x,y,z} = this.p;
+      const pos = this.lightCachePosition;
+      if (!pos || pos[0] !== x || pos[1] !== y || pos[2] !== z) {
+        this.lightCache.clear();
+        this.lightCachePosition = [x,y,z];
+      }
+      if (this.lightCache.has(block)) return this.lightCache.get(block);
+      const nearest = [];
+      for (const arr of this.lit.values()) for (const v of arr) {
+        if (block !== null && v.block !== block) continue;
+        const d = (v[0]-x)**2 + (v[1]-y)**2 + (v[2]-z)**2;
+        if (d >= 42**2 || (nearest.length === 8 && d >= nearest[7][0])) continue;
+        // Stable bounded insertion preserves the original tie order.
+        let i = nearest.length;
+        while (i > 0 && nearest[i-1][0] > d) i--;
+        nearest.splice(i,0,[d,v]);
+        if (nearest.length > 8) nearest.pop();
+      }
+      const result = nearest.map(i => i[1]);
+      this.lightCache.set(block, result);
+      return result;
     }
     get(x, y, z, barrier = false) {
       if (y < 0) return 3;
       if (y >= Voxel.H) return 0;
       const chunk = this.chunks.get(key(x >> 4, z >> 4));
       return chunk ? chunk.a[idx(x & 15, y, z & 15)] : barrier ? -1 : 0;
+    }
+    markMeshEdit(k,mask) {
+      if(this.sectionMeshes && this.chunks.has(k))
+        this.sectionDirty.set(k,(this.sectionDirty.get(k)||0)|mask);
     }
     set(x, y, z, b) {
       if (y <= 0 || y >= Voxel.H) return false;
@@ -301,6 +394,7 @@ const Game = (() => {
         chunk = this.chunks.get(k);
       if (!chunk) return false;
       let i = idx(x & 15, y, z & 15);
+      const mask=this.sectionMeshes ? Voxel.meshEditMask(y,chunk.a[i],b) : 0;
       (this.edits[k] ||= {})[i] = b;
       chunk.a[i] = b;
       const dirty = new Set([k]);
@@ -312,6 +406,7 @@ const Game = (() => {
       if ((z & 15) > 12) zs.push(1);
       for (const dx of xs) for (const dz of zs) dirty.add(key(cx + dx, cz + dz));
       for (const id of dirty) {
+        if(this.sectionMeshes)this.markMeshEdit(id,mask);
         this.revs.set(id, (this.revs.get(id) || 0) + 1);
         if (this.chunks.has(id) || id === k) this.pending.add(id);
       }
@@ -404,13 +499,18 @@ const Game = (() => {
         // collapse or network update was in progress. Rebuild on next load.
         (this.edits[k] ||= {})[index] = id;
         const chunk = this.chunks.get(k);
+        const mask=this.sectionMeshes ? Voxel.meshEditMask(y,chunk?.a[index],id) : 0;
         if (chunk) chunk.a[index] = id;
         const xs = [0], zs = [0];
         if ((x & 15) < 3) xs.push(-1);
         if ((x & 15) > 12) xs.push(1);
         if ((z & 15) < 3) zs.push(-1);
         if ((z & 15) > 12) zs.push(1);
-        for (const a of xs) for (const b of zs) dirty.add(key(cx+a,cz+b));
+        for (const a of xs) for (const b of zs) {
+          const neighbor=key(cx+a,cz+b);
+          dirty.add(neighbor);
+          if(this.sectionMeshes)this.markMeshEdit(neighbor,mask);
+        }
       }
       for (const k of dirty) {
         // The worker may already be meshing this chunk from an older snapshot.
@@ -767,9 +867,11 @@ const Game = (() => {
     }
     interpolateNetworkMobs(dt) {
       const t=1-Math.exp(-dt*12);
-      for(const m of this.mobs)
-        for(const [p,d] of [['x','netX'],['y','netY'],['z','netZ']])
-          if(Number.isFinite(m[d]))m[p]+=(m[d]-m[p])*t;
+      for(const m of this.mobs){
+        if(Number.isFinite(m.netX))m.x+=(m.netX-m.x)*t;
+        if(Number.isFinite(m.netY))m.y+=(m.netY-m.y)*t;
+        if(Number.isFinite(m.netZ))m.z+=(m.netZ-m.z)*t;
+      }
     }
     requestNearbyLoot() {
       if (!this.networkGuest || this.creative) return;
@@ -1747,11 +1849,6 @@ const Game = (() => {
       for (const m of this.mobs) {
         const kind = m.kind || 'Raspejante';
         const boss = kind === 'Guardião Prisma';
-        const scale=Voxel.farmScale(m);
-        const radius = (boss ? .38 : kind === 'Vaca' ? .42 : kind === 'Ovelha' ? .32 :
-          kind === 'Porco' ? .31 : kind === 'Vigia de Cascalho' ? .33 : kind === 'Zumbi' ? .29 : .24)*scale;
-        const height = (boss ? 1.95 : kind === 'Vaca' ? 1.55 : kind === 'Ovelha' ? 1.27 :
-          kind === 'Porco' ? .93 : kind==='Galinha'?.72:kind === 'Vigia de Cascalho' ? 1.8 : kind==='Zumbi'?1.7:1.12)*scale;
         m.hurt = Math.max(0, (m.hurt || 0) - dt);
         m.attack = Math.max(0, (m.attack || 0) - dt);
         m.stun = Math.max(0, (m.stun || 0) - dt);
@@ -1767,13 +1864,32 @@ const Game = (() => {
           continue;
         }
         if (m.hp <= 0) { m.dying = .01; continue; }
-        if(kind==='Zumbi' && !night && m.y>=land(m.x,m.z,this.seed,this.generator).h-2) {
-          m.hp=0;m.dying=.48;m.motion=0;continue;
+        if(kind==='Zumbi' && !night) {
+          // Keep the exact terrain sample while the zombie is stationary.
+          const cache=this.mobTerrainCache ||= new WeakMap();
+          let t=cache.get(m);
+          if(!t || t.x!==m.x || t.z!==m.z || t.seed!==this.seed || t.generator!==this.generator){
+            t={x:m.x,z:m.z,seed:this.seed,generator:this.generator,h:land(m.x,m.z,this.seed,this.generator).h};
+            cache.set(m,t);
+          }
+          if(m.y>=t.h-2){m.hp=0;m.dying=.48;m.motion=0;continue;}
         }
         const remote = this.networkHost && this.remotePlayer?.active ? this.remotePlayer : null;
         const target = remote && Math.hypot(remote.x-m.x,remote.z-m.z)<
           Math.hypot(p.x-m.x,p.z-m.z) ? remote : p;
         const dx = target.x - m.x, dz = target.z - m.z, d = Math.hypot(dx, dz);
+        // Outside the original movement radius only timers and animation
+        // decay are needed. Preserve knockback, death, daylight and P2P targets.
+        if(d>=30 && !(m.knockback>0)){
+          if(m.wind)m.wind=0;
+          m.motion=(m.motion||0)+(0-(m.motion||0))*Math.min(1,dt*12);
+          continue;
+        }
+        const scale=Voxel.farmScale(m);
+        const radius = (boss ? .38 : kind === 'Vaca' ? .42 : kind === 'Ovelha' ? .32 :
+          kind === 'Porco' ? .31 : kind === 'Vigia de Cascalho' ? .33 : kind === 'Zumbi' ? .29 : .24)*scale;
+        const height = (boss ? 1.95 : kind === 'Vaca' ? 1.55 : kind === 'Ovelha' ? 1.27 :
+          kind === 'Porco' ? .93 : kind==='Galinha'?.72:kind === 'Vigia de Cascalho' ? 1.8 : kind==='Zumbi'?1.7:1.12)*scale;
         if (m.knockback > 0) {
           const amount = Math.min(dt, m.knockback);
           walk(m, m.pushX || 0, m.pushZ || 0, 3.2 * amount / Math.max(dt, .001), radius, height);
@@ -2022,7 +2138,16 @@ const Game = (() => {
       this.keys.clear();
       clearTimeout(this.debounce);
       clearTimeout(this.saveRetry);
-      this.worker?.terminate();
+      for (const slot of this.chunkSlots) {
+        slot.worker?.terminate();
+        clearTimeout(slot.timer);
+        slot.job=null;slot.completed=false;
+      }
+      if (this.chunkFrame !== null && typeof cancelAnimationFrame === 'function')
+        cancelAnimationFrame(this.chunkFrame);
+      clearTimeout(this.chunkTimer);
+      this.chunkFrame = this.chunkTimer = this.chunkSchedule = null;
+      this.chunkResults.length = 0;
       this.renderer.reset();
     }
   }

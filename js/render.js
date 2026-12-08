@@ -48,18 +48,21 @@ const View = (() => {
     return { ...basis({ yaw, pitch }), eye: pos, third: true };
   }
   const common =
-    'uniform vec3 eye,R,U,F; uniform vec2 proj; uniform float time,day,light,quality,mist,beacon,immersed; uniform vec3 sky; ';
+    'uniform vec3 eye,R,U,F; uniform vec2 proj; uniform float time,day,light,quality,mist,beacon,immersed; uniform vec3 sky,solarDir; uniform float terrainLOD; ';
   const vs =
     `attribute vec3 pos;attribute float id,face,ao;varying vec3 w;varying float mat,side,amb,deep;` +
     common +
     `
- void main(){w=pos;vec3 p=pos;if((id==6.||id==18.||id>=80.&&id<=82.)&&quality>0.)p.x+=(id>=80.?.045:.018)*sin(time*1.6+p.z*.5+p.x*.37);
+ void main(){w=pos;vec3 p=pos;if((id==6.||id==18.||id>=80.&&id<=82.)&&quality>0.){
+ float wind=terrainLOD>.5?1.-smoothstep(36.,60.,length(pos-eye)):1.;
+ if(wind>0.)p.x+=(id>=80.?.045:.018)*sin(time*1.6+p.z*.5+p.x*.37)*wind;
+ }
  vec3 d=p-eye;float z=dot(d,F);gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.12,z);mat=id;side=face;amb=ao;deep=z;}`;
   const fs =
     `precision highp float; varying vec3 w;varying float mat,side,amb,deep;` +
     common +
     `
- uniform vec3 lamps[8];uniform float numLamps;
+ uniform vec4 lamps[8];uniform float numLamps;
  float rnd(vec2 p){vec3 a=fract(vec3(p.xyx)*.1031);a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
  vec3 color(float id){` +
     palette
@@ -124,16 +127,15 @@ const View = (() => {
    vec3 V=normalize(eye-w);
    vec3 N=vec3(0.,1.,0.);
    float wave=0.;
-   if(quality>0.){
-     wave=sin(w.x*1.8+w.z*.7+time*1.35)+sin(w.z*2.7+time*1.1);
-     N=normalize(vec3(.065*cos(w.x*1.8+time*1.35),1.,.075*cos(w.z*2.7+time*1.1)));
+   float waveDetail=terrainLOD>.5?1.-smoothstep(36.,60.,length(eye-w)):1.;
+   if(quality>0.&&waveDetail>0.){
+     wave=(sin(w.x*1.8+w.z*.7+time*1.35)+sin(w.z*2.7+time*1.1))*waveDetail;
+     N=normalize(vec3(.065*cos(w.x*1.8+time*1.35)*waveDetail,1.,.075*cos(w.z*2.7+time*1.1)*waveDetail));
    }
    float fres=pow(1.-clamp(dot(N,V),0.,1.),3.);
    vec3 reflection=reflect(-V,N);
    vec3 reflectedSky=mix(sky,mix(vec3(.028,.065,.15),vec3(.28,.56,.79),light),clamp(reflection.y,0.,1.));
-   float angle=(day-.25)*6.283185;
-   vec3 sunDir=normalize(vec3(cos(angle)*.72,sin(angle),-.55));
-   float glint=quality>0.?pow(max(0.,dot(reflect(-sunDir,N),V)),45.)*max(0.,sunDir.y):0.;
+   float glint=quality>0.?pow(max(0.,dot(reflect(-solarDir,N),V)),45.)*max(0.,solarDir.y):0.;
    col=mix(mix(vec3(.035,.16,.23),vec3(.055,.40,.43),light),reflectedSky,.24+fres*.70);
    col+=vec3(1.,.78,.42)*glint*.9+max(0.,wave-1.72)*vec3(.13,.22,.21)*light;
    pat*=.10;alpha=.48+.44*fres;
@@ -221,8 +223,6 @@ const View = (() => {
 
  col+=pat;
  vec3 normal=f==0.?vec3(1.,0.,0.):f==1.?vec3(-1.,0.,0.):f==2.?vec3(0.,1.,0.):f==3.?vec3(0.,-1.,0.):f==4.?vec3(0.,0.,1.):vec3(0.,0.,-1.);
- float solarAngle=(day-.25)*6.283185;
- vec3 solarDir=normalize(vec3(cos(solarAngle)*.72,sin(solarAngle),-.55));
  float direct=max(0.,dot(normal,solarDir))*max(0.,solarDir.y);
  float shade=f==2.?1.0:(f==3.?.62:.80);
  // Roof shading is baked into the same AO attribute as terrain shade.
@@ -231,12 +231,14 @@ const View = (() => {
  float torch=0.;
  for(int i=0;i<8;i++){
    if(float(i)<numLamps){
-     vec3 toLamp=lamps[i]-w;
-     float dist=length(toLamp);
-     float falloff=max(0.,1.-dist/8.);
-     float facing=.35+.65*max(0.,dot(normal,toLamp/max(dist,.01)));
-     float flicker=.97+.03*sin(time*5.+lamps[i].x*1.3+lamps[i].z*.7);
-     torch+=falloff*falloff*facing*flicker;
+     vec3 toLamp=lamps[i].xyz-w;
+     float d2=dot(toLamp,toLamp);
+     if(d2<64.){
+       float dist=sqrt(d2);
+       float falloff=max(0.,1.-dist/8.);
+       float facing=.35+.65*max(0.,dot(normal,toLamp/max(dist,.01)));
+       torch+=falloff*falloff*facing*lamps[i].w;
+     }
    }
  }
  lighting+=min(torch,1.2)*vec3(1.28,.83,.43);
@@ -254,7 +256,7 @@ const View = (() => {
     `
  float noise2(vec2 p){return fract(sin(dot(p,vec2(11.27,71.81)))*4375.53);}
  void main(){vec3 d=normalize(F+R*uv.x/proj.x+U*uv.y/proj.y);vec3 c=mix(sky,mix(vec3(.024,.042,.112),vec3(.34,.64,.82),light),smoothstep(0.,.82,d.y));
- float angle=(day-.25)*6.283185;vec3 sun=normalize(vec3(cos(angle)*.72,sin(angle),-.55));float sunD=length(d-sun);c+=vec3(.50,.32,.14)*exp(-sunD*9.)*light;
+ vec3 sun=solarDir;float sunD=length(d-sun);c+=vec3(.50,.32,.14)*exp(-sunD*9.)*light;
  if(max(abs(dot(d-sun,normalize(cross(sun,vec3(0.,1.,0.))))),abs(dot(d-sun,normalize(cross(sun,cross(sun,vec3(0.,1.,0.)))))))<.049&&dot(d,sun)>.96)c=vec3(1.,.9,.64);
  float twilight=(1.-smoothstep(.04,.42,abs(sun.y)))*exp(-abs(d.y)*5.);
  c+=vec3(.24,.085,.026)*twilight;
@@ -324,32 +326,59 @@ const View = (() => {
       'mist', 'immersed',
       'beacon',
       'lamps',
-      'numLamps',
+      'numLamps', 'solarDir', 'terrainLOD',
     ])
       u[n] = gl.getUniformLocation(prog, n === 'lamps' ? 'lamps[0]' : n);
     return { prog, a, u };
   }
-  function box(buf, x, y, z, sx, sy, sz, id) {
-    const dims = [sx, sy, sz];
-    for (let f = 0; f < 6; f++) {
-      let ax = f >> 1,
-        u = ax === 0 ? 2 : 0,
-        v = ax === 1 ? 2 : 1;
-      for (const [i, j] of [
-        [0, 0],
-        [1, 0],
-        [1, 1],
-        [0, 0],
-        [1, 1],
-        [0, 1],
-      ]) {
-        let p = [x, y, z];
-        if (f % 2 === 0) p[ax] += dims[ax];
-        p[u] += i * dims[u];
-        p[v] += j * dims[v];
-        buf.push(...p, id, f, 1);
-      }
+  function solarVector(day) {
+    const angle=(day-.25)*6.283185, x=Math.cos(angle)*.72, y=Math.sin(angle), z=-.55;
+    const length=Math.hypot(x,y,z);
+    return [x/length,y/length,z/length];
+  }
+  function packLamps(lamps,time,out) {
+    for(let i=0;i<lamps.length;i++){
+      const v=lamps[i], j=i*4;
+      out[j]=v[0];out[j+1]=v[1];out[j+2]=v[2];
+      out[j+3]=.97+.03*Math.sin(time*5+v[0]*1.3+v[2]*.7);
     }
+    return out.subarray(0,lamps.length*4);
+  }
+  // Scalar emission avoids allocating arrays for every vertex of every cuboid.
+  function box(buf, x, y, z, sx, sy, sz, id) {
+    const X=x+sx,Y=y+sy,Z=z+sz;
+    buf.push(
+      X,y,z,id,0,1, X,y,Z,id,0,1, X,Y,Z,id,0,1,
+      X,y,z,id,0,1, X,Y,Z,id,0,1, X,Y,z,id,0,1,
+      x,y,z,id,1,1, x,y,Z,id,1,1, x,Y,Z,id,1,1,
+      x,y,z,id,1,1, x,Y,Z,id,1,1, x,Y,z,id,1,1,
+      x,Y,z,id,2,1, X,Y,z,id,2,1, X,Y,Z,id,2,1,
+      x,Y,z,id,2,1, X,Y,Z,id,2,1, x,Y,Z,id,2,1,
+      x,y,z,id,3,1, X,y,z,id,3,1, X,y,Z,id,3,1,
+      x,y,z,id,3,1, X,y,Z,id,3,1, x,y,Z,id,3,1,
+      x,y,Z,id,4,1, X,y,Z,id,4,1, X,Y,Z,id,4,1,
+      x,y,Z,id,4,1, X,Y,Z,id,4,1, x,Y,Z,id,4,1,
+      x,y,z,id,5,1, X,y,z,id,5,1, X,Y,z,id,5,1,
+      x,y,z,id,5,1, X,Y,z,id,5,1, x,Y,z,id,5,1);
+  }
+  // A conservative sphere includes the tallest boss, animation and all limbs.
+  function entityVisible(x,y,z,eye,r,u,f,px,py,radius=7) {
+    const dx=x-eye[0],dy=y-eye[1],dz=z-eye[2];
+    const depth=dx*f[0]+dy*f[1]+dz*f[2];
+    if(depth < -radius)return false;
+    const horizontal=dx*r[0]+dy*r[1]+dz*r[2];
+    const vertical=dx*u[0]+dy*u[1]+dz*u[2];
+    return Math.abs(horizontal*px)<=depth+radius*Math.hypot(1,px) &&
+      Math.abs(vertical*py)<=depth+radius*Math.hypot(1,py);
+  }
+  // Only an opt-in visual LOD can omit tiny decorative cuboids. Never touch
+  // nearby creatures, bosses, hurt/attacking actors or gameplay state.
+  function mobDetailDistance(m,eye,quality,enabled) {
+    if (!enabled || m.kind==='Guardião Prisma' || m.hurt>0 || m.wind>0 || m.attack>0 || m.dying>0)
+      return 0;
+    const d2=(m.x-eye[0])**2+(m.y-eye[1])**2+(m.z-eye[2])**2;
+    const threshold=[18,25,34][quality]||34;
+    return d2>=threshold**2 ? 1 : 0;
   }
   function tint(g,underwater) {
     const sun = Math.sin((g.time - 0.25) * Math.PI * 2),
@@ -360,6 +389,20 @@ const View = (() => {
       c: underwater ? [0.055,0.41,0.51] : [0.125 + 0.55 * l + warm * 0.14, 0.18 + 0.61 * l - warm * 0.08, 0.29 + 0.55 * l - warm * 0.19],
     };
   }
+  function chunkVisible(cx, cz, h, eye, r, u, f, px, py, base = 0) {
+    // Conservative bounds include decorative geometry near chunk edges.
+    const x = cx * 16 + 8 - eye[0], y = base + h * .5 - eye[1], z = cz * 16 + 8 - eye[2];
+    const ey = h * .5 + 2;
+    function outside(a, b, c) {
+      return a*x + b*y + c*z + 9*Math.abs(a) + ey*Math.abs(b) + 9*Math.abs(c) < -0.01;
+    }
+    if (outside(f[0], f[1], f[2])) return false;
+    for (const sign of [-1, 1]) {
+      if (outside(f[0]+sign*px*r[0], f[1]+sign*px*r[1], f[2]+sign*px*r[2])) return false;
+      if (outside(f[0]+sign*py*u[0], f[1]+sign*py*u[1], f[2]+sign*py*u[2])) return false;
+    }
+    return true;
+  }
   class GLRender {
     constructor(canvas, gl) {
       this.canvas = canvas;
@@ -368,8 +411,14 @@ const View = (() => {
       this.skyP = makeProgram(gl, skyV, skyF);
       this.line = makeProgram(gl, lineV, lineF);
       this.meshes = new Map();
+      this.meshBytes=0;
+      this.meshUploads=0;
+      this.meshUploadedBytes=0;
       this.bg = this.buffer(new Float32Array([-1, -1, 3, -1, -1, 3]));
       this.entities = gl.createBuffer();
+      this.entityVertices = [];
+      this.entityStaging = new Float32Array(0);
+      this.lampStaging = new Float32Array(32);
       this.outline = gl.createBuffer();
       gl.enable(gl.DEPTH_TEST);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -382,23 +431,64 @@ const View = (() => {
       g.bufferData(g.ARRAY_BUFFER, arr, g.STATIC_DRAW);
       return b;
     }
-    remove(k) {
-      let m = this.meshes.get(k);
-      if (m) {
-        for (let v of [m.s, m.a]) this.gl.deleteBuffer(v);
-        this.meshes.delete(k);
+    releaseMesh(m) {
+      if (!m) return;
+      if (m.parts) {
+        for (const part of m.parts.values()) this.releaseMesh(part);
+      } else {
+        if (m.s) this.gl.deleteBuffer(m.s);
+        if (m.a) this.gl.deleteBuffer(m.a);
+        this.meshBytes-=(m.sb||0)+(m.ab||0);
       }
     }
-    install(k, r) {
-      this.remove(k);
-      this.meshes.set(k, {
-        s: this.buffer(r.solid),
-        a: this.buffer(r.alpha),
-        ns: r.solid.length / 6,
-        na: r.alpha.length / 6,
-        cx: r.cx,
-        cz: r.cz,
-      });
+    remove(k) {
+      this.releaseMesh(this.meshes.get(k));
+      this.meshes.delete(k);
+    }
+    updateMeshBuffer(buffer,oldBytes,vertices) {
+      const gl=this.gl, bytes=vertices.byteLength;
+      this.meshBytes+=bytes-oldBytes;
+      if (!bytes) {
+        if(buffer)gl.deleteBuffer(buffer);
+        return null;
+      }
+      const existed=!!buffer;
+      if(!buffer)buffer=gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+      if(existed && oldBytes===bytes)gl.bufferSubData(gl.ARRAY_BUFFER,0,vertices);
+      else gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
+      this.meshUploads++;
+      this.meshUploadedBytes+=bytes;
+      return buffer;
+    }
+    meshPart(r,cx,cz,id,old) {
+      return {s:this.updateMeshBuffer(old?.s,old?.sb||0,r.solid),
+        a:this.updateMeshBuffer(old?.a,old?.ab||0,r.alpha),
+        sb:r.solid.byteLength,ab:r.alpha.byteLength,ns:r.solid.length/6,
+        na:r.alpha.length/6,cx,cz,id};
+    }
+    install(k,r) {
+      if (Array.isArray(r.sections)) {
+        let m=this.meshes.get(k);
+        if (!m?.parts) {
+          this.remove(k);
+          m={cx:r.cx,cz:r.cz,parts:new Map()};
+          this.meshes.set(k,m);
+        }
+        for (const section of r.sections) {
+          const old=m.parts.get(section.id);
+          if (section.solid.length || section.alpha.length)
+            m.parts.set(section.id,this.meshPart(section,r.cx,r.cz,section.id,old));
+          else {
+            this.releaseMesh(old);
+            m.parts.delete(section.id);
+          }
+        }
+      } else {
+        let old=this.meshes.get(k);
+        if(old?.parts){this.remove(k);old=null;}
+        this.meshes.set(k,this.meshPart(r,r.cx,r.cz,null,old));
+      }
     }
     reset() {
       for (let k of this.meshes.keys()) this.remove(k);
@@ -425,15 +515,19 @@ const View = (() => {
         { l, c: sky } = tint(g,underwater),
         py = 1 / Math.tan((settings.fov * Math.PI) / 360),
         self = this;
+      const px = (py * he) / wi;
       const glow = g.lights(30).length ? 1 : 0;
+      const sun=solarVector(g.time), animationTime=settings.motion ? g.elapsed : 0;
       function use(p) {
         gl.useProgram(p.prog);
         gl.uniform3fv(p.u.R, r);
         gl.uniform3fv(p.u.U, u);
         gl.uniform3fv(p.u.F, f);
         gl.uniform3fv(p.u.eye, eye);
-        gl.uniform2f(p.u.proj, (py * he) / wi, py);
-        gl.uniform1f(p.u.time, settings.motion ? g.elapsed : 0);
+        gl.uniform2f(p.u.proj, px, py);
+        gl.uniform1f(p.u.time, animationTime);
+        gl.uniform3fv(p.u.solarDir,sun);
+        gl.uniform1f(p.u.terrainLOD,settings.terrainLOD===true?1:0);
         gl.uniform1f(p.u.day, g.time);
         gl.uniform1f(p.u.light, l);
         gl.uniform3fv(p.u.sky, sky);
@@ -453,7 +547,7 @@ const View = (() => {
       use(this.p);
       const lamps = g.lights();
       gl.uniform1f(this.p.u.numLamps, lamps.length);
-      if (lamps.length) gl.uniform3fv(this.p.u.lamps, lamps.flat());
+      if (lamps.length) gl.uniform4fv(this.p.u.lamps,packLamps(lamps,animationTime,this.lampStaging));
       function geom(b, n) {
         if (!n) return;
         gl.bindBuffer(gl.ARRAY_BUFFER, b);
@@ -466,16 +560,24 @@ const View = (() => {
         self.tris += n / 3;
       }
       let visible = [];
+      const transparentDistance=m=>(m.cx*16+8-eye[0])**2+(m.cz*16+8-eye[2])**2;
       this.calls = 1;
       this.tris = 1;
       for (const m of this.meshes.values()) {
-        const dx = m.cx * 16 + 8 - eye[0],
-          dz = m.cz * 16 + 8 - eye[2];
-        if (f[0] * dx + f[2] * dz < -19 && Math.abs(g.p.pitch) < 0.65) continue;
-        visible.push(m);
-        geom(m.s, m.ns);
+        if (!chunkVisible(m.cx, m.cz, Voxel.H, eye, r, u, f, px, py)) continue;
+        if (m.parts) {
+          for (const part of m.parts.values()) {
+            if (!chunkVisible(m.cx,m.cz,16,eye,r,u,f,px,py,part.id*16)) continue;
+            if(part.na)visible.push({mesh:part,distance:transparentDistance(part)});
+            geom(part.s,part.ns);
+          }
+        } else {
+          if(m.na)visible.push({mesh:m,distance:transparentDistance(m)});
+          geom(m.s,m.ns);
+        }
       }
-      let ent = [];
+      const ent = this.entityVertices;
+      ent.length = 0;
       // Explorer model shared by local 3rd person and the remote P2P player.
       // Distinct torso, arms, boots, visor and pack; all procedural and batched.
       function explorerAvatar(p,remote=false) {
@@ -526,9 +628,14 @@ const View = (() => {
       if(g.remotePlayer?.active) explorerAvatar(g.remotePlayer,true);
       // Each creature has its own lightweight voxel anatomy and patterned palette.
       // No GLB models, image atlases or additional draw calls are necessary.
+      this.mobsDrawn=0;this.mobsCulled=0;this.mobsLOD=0;
       for (const mob of g.mobs) {
         const x=mob.x, y=mob.y, z=mob.z;
         if (![x,y,z,mob.face||0].every(Number.isFinite)) continue;
+        if (!entityVisible(x,y,z,eye,r,u,f,px,py)) {this.mobsCulled++;continue;}
+        this.mobsDrawn++;
+        const detail=mobDetailDistance(mob,eye,settings.quality,settings.mobLOD===true);
+        if(detail)this.mobsLOD++;
         const kind=mob.kind || 'Raspejante';
         const t=g.elapsed;
         const speed=Math.max(0,Math.min(1,mob.motion||0));
@@ -556,6 +663,7 @@ const View = (() => {
           sx=Math.max(.025,Math.min(1.3,sx));
           sy=Math.max(.025,Math.min(1.6,sy));
           sz=Math.max(.025,Math.min(1.3,sz));
+          if (detail && sx*sy*sz < .004 && Math.max(sx,sy,sz)<.26) return;
           box(ent,px*s,(py+bob)*s,pz*s,sx*s,sy*s,sz*s,
             recoil>.04&&material!==110 ? 113 : material);
         };
@@ -740,20 +848,25 @@ const View = (() => {
       }
       if (ent.length) {
         gl.bindBuffer(gl.ARRAY_BUFFER, this.entities);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ent), gl.DYNAMIC_DRAW);
+        if (this.entityStaging.length < ent.length) {
+          let capacity = Math.max(4096, this.entityStaging.length);
+          while (capacity < ent.length) capacity *= 2;
+          this.entityStaging = new Float32Array(capacity);
+          gl.bufferData(gl.ARRAY_BUFFER, this.entityStaging.byteLength, gl.DYNAMIC_DRAW);
+        }
+        this.entityStaging.set(ent);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.entityStaging.subarray(0, ent.length));
         geom(this.entities, ent.length / 6);
       }
-      gl.enable(gl.BLEND);
-      gl.depthMask(false);
-      visible.sort(
-        (a, b) =>
-          (b.cx * 16 + 8 - eye[0]) ** 2 +
-          (b.cz * 16 + 8 - eye[2]) ** 2 -
-          ((a.cx * 16 + 8 - eye[0]) ** 2 + (a.cz * 16 + 8 - eye[2]) ** 2),
-      );
-      for (const m of visible) geom(m.a, m.na);
-      gl.depthMask(true);
-      gl.disable(gl.BLEND);
+      // Opaque-only chunks do not participate in the transparency pass.
+      if(visible.length){
+        gl.enable(gl.BLEND);
+        gl.depthMask(false);
+        visible.sort((a,b)=>b.distance-a.distance);
+        for(const {mesh:m} of visible)geom(m.a,m.na);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+      }
       // Outline the aimed block and, when holding a construction piece, its destination.
       // Both reuse one tiny dynamic buffer; no persistent ghost mesh.
       const outlines = g.hit ? [g.hit.p] : [];

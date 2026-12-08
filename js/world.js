@@ -1140,6 +1140,42 @@ const Voxel = (() => {
     [0, 0, -1],
   ];
   const transparent = (id) => id === 7 || id === 16 || id === 56 || id === 92;
+  // The procedural terrain is immutable inside the session cache.
+  // Reuse its height/roof maps; only columns with player edits need rescanning.
+  const heightClass = b => !b || !blocks[b]?.solid || transparent(b) ? 0 :
+    (!specialShape(b) || b===53 || b===54) ? 2 : 1;
+  const sectionCount = Math.ceil(H/16);
+  const allSections = (1<<sectionCount)-1;
+  function meshEditMask(y, before, after) {
+    // Changes to column height or roof can affect lighting far below the edit.
+    if (before===undefined || heightClass(before)!==heightClass(after)) return allSections;
+    let mask=0;
+    for(let i=Math.max(0,y-1)>>4;i<=(Math.min(H-1,y+1)>>4);i++)mask|=1<<i;
+    return mask;
+  }
+  function scanColumn(a, top, column, ht, roof) {
+    ht[column] = 0;
+    roof[column] = 0;
+    for (let y = Math.min(top, H - 1); y > 0; y--) {
+      const b = a[y * 256 + column];
+      if (!b || !blocks[b]?.solid || transparent(b)) continue;
+      if (!ht[column]) ht[column] = y;
+      if (!specialShape(b) || b === 53 || b === 54) {
+        roof[column] = y;
+        break;
+      }
+    }
+  }
+  function terrainHeights(raw) {
+    if (!raw.ht || !raw.roof) {
+      const ht = new Int16Array(256), roof = new Int16Array(256);
+      for (let column = 0; column < 256; column++)
+        scanColumn(raw.a, raw.top, column, ht, roof);
+      raw.ht = ht;
+      raw.roof = roof;
+    }
+    return raw;
+  }
   function makeJob(job, cache) {
     const { cx, cz, seed, edits } = job;
     const neighborhood = new Map();
@@ -1159,35 +1195,29 @@ const Voxel = (() => {
       let raw = cache.get(k);
       if (!raw) {
         raw = generate(cx + dx, cz + dz, seed, job.sites, job.generator);
-        cache.set(k, raw);
-        if (cache.size > 175) cache.delete(cache.keys().next().value);
+      } else {
+        // Refresh recency so frequently reused neighboring terrain stays cached.
+        cache.delete(k);
       }
-      let a = raw.a,
-        top = raw.top;
+      cache.set(k, raw);
+      const limit = Math.max(9, Math.min(175, Math.trunc(job.cacheLimit) || 175));
+      while (cache.size > limit) cache.delete(cache.keys().next().value);
+      terrainHeights(raw);
+      let { a, top, ht, roof } = raw;
       const changes = edits[k];
       if (changes) {
         a = a.slice();
+        ht = ht.slice();
+        roof = roof.slice();
+        const dirty = new Set();
         for (const i in changes) {
           a[i] = changes[i];
-          top = Math.max(top, Number(i) >> 8);
+          const n = Number(i);
+          top = Math.max(top, n >> 8);
+          dirty.add(n & 255);
         }
+        for (const column of dirty) scanColumn(a, top, column, ht, roof);
       }
-      const ht = new Int16Array(256), roof = new Int16Array(256);
-      for (let z = 0; z < 16; z++)
-        for (let x = 0; x < 16; x++) {
-          const column = z * 16 + x;
-          for (let y = top; y > 0; y--) {
-            const b = a[idx(x, y, z)];
-            if (!b || !blocks[b]?.solid || transparent(b)) continue;
-            if (!ht[column]) ht[column] = y;
-            // Furniture and door panels must not turn a whole column into a roof.
-            // Full blocks and full-width slabs provide approximate skylight cover.
-            if (!specialShape(b) || b === 53 || b === 54) {
-              roof[column] = y;
-              break;
-            }
-          }
-        }
       neighborhood.set(dx + ',' + dz, { a, ht, roof });
       if (!dx && !dz) highest = top;
     }
@@ -1220,12 +1250,16 @@ const Voxel = (() => {
       return height(x+1,z-1)>y+1 || height(x+2,z-2)>y+3 ? 1 : 0;
     }
     const ambient = level => level===2 ? .46 : level===1 ? .74 : 1;
+    // The complete neighborhood remains available for visibility and skylight,
+    // even when only one vertical section is being regenerated.
+    function meshRange(lo, hi, solid, alpha) {
+    if (lo >= hi) return;
     for (let f = 0; f < 6; f++) {
       const dir = directions[f],
         axis = f >> 1,
         u = axis === 0 ? 2 : 0,
         v = axis === 1 ? 2 : 1;
-      let sizes = [16, highest + 1, 16],
+      let sizes = [16, hi - lo, 16],
         W = sizes[u],
         V = sizes[v],
         L = sizes[axis];
@@ -1238,8 +1272,10 @@ const Voxel = (() => {
           p[v] = j;
           for (let i = 0; i < W; i++) {
             p[u] = i;
+            p[1] += lo;
             const [x, y, z] = p,
               b = center[idx(x, y, z)];
+            p[1] -= lo;
             if (!b || specialShape(b)) continue;
             let other = at(x + dir[0], y + dir[1], z + dir[2]);
             if (other && other !== 25 && !specialShape(other) && (!transparent(other) || other === b)) continue;
@@ -1268,6 +1304,7 @@ const Voxel = (() => {
             origin[axis] = l + (f % 2 === 0 ? 1 : 0);
             origin[u] = i;
             origin[v] = j;
+            origin[1] += lo;
             for (const [du, dv] of [
               [0, 0],
               [w, 0],
@@ -1315,7 +1352,7 @@ const Voxel = (() => {
       }
     }
     for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++)
-      for (let y = 1; y <= highest && y < H; y++) {
+      for (let y = Math.max(1,lo); y < hi; y++) {
         const id = center[idx(x, y, z)];
         if (!specialShape(id)) continue;
         // Legacy torches placed beside a wall before v0.9.3 are reattached visually
@@ -1355,6 +1392,7 @@ const Voxel = (() => {
         const y = height(x, z),
           b = center[idx(x, y, z)],
           roll = hash(ox + x, oz + z, seed ^ 291);
+        if (y < lo || y >= hi) continue;
         // Render-only ground cover: deterministic in world coordinates, no new save IDs.
         // Never decorate water, a blocked cell, or the top boundary of the world.
         const moss = b === 19, forest = b === 17;
@@ -1379,14 +1417,20 @@ const Voxel = (() => {
           blade(gx+.018,y+1+h*.73,gz,a+1.57,.12,.13,id,shade);
         }
       }
-    return {
-      cx,
-      cz,
-      rev: job.rev,
-      a: center.slice(),
-      solid: new Float32Array(solid),
-      alpha: new Float32Array(alpha),
-    };
+    }
+    const end = Math.min(H,highest+1);
+    if (Array.isArray(job.sections)) {
+      const sections=[];
+      for (const id of [...new Set(job.sections)].sort((a,b)=>a-b)) {
+        if (!Number.isInteger(id) || id<0 || id>=Math.ceil(H/16)) continue;
+        const s=[], a=[];
+        meshRange(id*16,Math.min(end,(id+1)*16),s,a);
+        sections.push({id,solid:new Float32Array(s),alpha:new Float32Array(a)});
+      }
+      return {cx,cz,rev:job.rev,a:center.slice(),sections,solid:new Float32Array(0),alpha:new Float32Array(0)};
+    }
+    meshRange(0,end,solid,alpha);
+    return {cx,cz,rev:job.rev,a:center.slice(),solid:new Float32Array(solid),alpha:new Float32Array(alpha)};
   }
   function ray(get, o, d, max = 5, solidOnly = false) {
     let p = o.map(Math.floor),
@@ -1450,6 +1494,7 @@ const Voxel = (() => {
     key,
     clip,
     makeJob,
+    sectionCount, allSections, meshEditMask,
     ray,
     directions,
   };
