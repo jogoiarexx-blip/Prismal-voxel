@@ -268,7 +268,7 @@ const Game = (() => {
       // Keep the single job busy until its mesh upload. At most one worker
       // result is waiting, and uploads normally happen at most once per frame.
       this.chunkResult = r;
-      const flush = () => this.flushChunkResult();
+      const flush = () => { if (this.chunkResult === r) this.flushChunkResult(); };
       this.chunkFrame = requestAnimationFrame(flush);
       // Browsers may suspend animation frames when the tab is hidden.
       this.chunkTimer = setTimeout(flush, 120);
