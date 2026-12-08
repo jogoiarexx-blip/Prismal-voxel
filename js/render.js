@@ -503,6 +503,7 @@ const View = (() => {
       this.skyP = makeProgram(gl, skyV, skyF);
       this.line = makeProgram(gl, lineV, lineF);
       this.meshes = new Map();
+      this.activeAttributes = new Set();
       this.meshBytes=0;
       this.meshUploads=0;
       this.meshUploadedBytes=0;
@@ -525,6 +526,7 @@ const View = (() => {
     }
     releaseMesh(m) {
       if (!m) return;
+      this.clearAttributes();
       if (m.parts) {
         for (const part of m.parts.values()) this.releaseMesh(part);
       } else {
@@ -583,13 +585,21 @@ const View = (() => {
       }
     }
     reset() {
+      this.clearAttributes();
       for (let k of this.meshes.keys()) this.remove(k);
     }
     attr(loc, size, stride, off) {
       if (loc < 0) return;
       const g = this.gl;
-      g.enableVertexAttribArray(loc);
+      if(!this.activeAttributes.has(loc)) {
+        g.enableVertexAttribArray(loc);
+        this.activeAttributes.add(loc);
+      }
       g.vertexAttribPointer(loc, size, g.FLOAT, false, stride, off);
+    }
+    clearAttributes() {
+      for(const loc of this.activeAttributes)this.gl.disableVertexAttribArray(loc);
+      this.activeAttributes.clear();
     }
     draw(g, settings, alpha = 1) {
       const gl = this.gl,
@@ -612,6 +622,9 @@ const View = (() => {
       const glow = g.lights(30).length ? 1 : 0;
       const sun=solarVector(g.time), animationTime=settings.motion ? g.elapsed : 0;
       function use(p) {
+        // Each program only enables attributes it actually reads. This avoids
+        // stale references to released terrain buffers after a mesh reset.
+        self.clearAttributes();
         gl.useProgram(p.prog);
         gl.uniform3fv(p.u.R, r);
         gl.uniform3fv(p.u.U, u);
