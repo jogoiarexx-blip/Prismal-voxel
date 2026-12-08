@@ -1,3 +1,14 @@
+# Mundo Prisma v0.9.34 — Performance & Engine Evolution
+
+- Cache de terreno e iluminação, até dois workers e fila de uploads com orçamento limitado.
+- Culling de chunks e criaturas, reaproveitamento de buffers GPU e redução de cálculos repetidos de iluminação.
+- Subchunks e reconstrução parcial, LOD de criaturas e de animações distantes e resolução dinâmica no PC: opções experimentais, desativadas por padrão.
+- IDs de blocos, formato de saves e geradores mantidos. Diagnóstico F3 e relatório de memória GPU ampliados.
+- Suíte de regressão Node e teste de inicialização WebGL no Chromium pelo GitHub Actions.
+- LOD geométrico de terreno e benchmark em hardware real permanecem pendentes. Não há promessa de FPS específico.
+
+---
+
 # Mundo Prisma v0.9.23 — Oficina artesanal e acabamento dos blocos
 
 - Escadas de madeira e pedra com degraus, bordas e juntas; IDs e orientações mantidos.
