@@ -62,7 +62,32 @@ const server=http.createServer(async(req,res)=>{
           }
           session.p.y=62;session.previousEye=session.eye();renderer.draw(session,settings,1);
           if(renderer.gl.getError()!==renderer.gl.NO_ERROR)throw Error('Underwater GL error');
-          out.push({experimental,meshBytes:renderer.meshBytes,drawCalls:renderer.calls,water:true});
+          // Compare actual rendered pixels of the same stone wall under two lamp types.
+          const roomCache=new Map();
+          for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)roomCache.set(Voxel.key(x,z),{a:new Uint8Array(Voxel.H*256),top:75});
+          const wall=roomCache.get('0,0').a;
+          for(let x=5;x<=10;x++)for(let y=64;y<=70;y++)wall[Voxel.idx(x,y,5)]=3;
+          const room=Voxel.makeJob({cx:0,cz:0,seed:1,edits:{},sites:[],generator:5,rev:2,
+            ...(experimental?{sections:Array.from({length:Voxel.sectionCount},(_,i)=>i)}:{})},roomCache);
+          renderer.reset();renderer.install('0,0',room);session.chunks.set('0,0',{a:room.a});
+          session.p.x=8;session.p.y=65;session.p.z=9;session.p.yaw=0;session.p.pitch=0;
+          session.previousEye=session.eye();session.time=0;session.hit=null;
+          settings.quality=1;settings.motion=false;settings.thirdPerson=false;
+          const lamp=[8,67,7];let active=[];
+          session.lights=block=>block==null?active:[];
+          const sample=()=>{
+            renderer.draw(session,settings,1);
+            const gl=renderer.gl,px=new Uint8Array(4);
+            gl.readPixels(Math.floor(renderer.canvas.width/2),Math.floor(renderer.canvas.height/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
+            if(gl.getError()!==gl.NO_ERROR)throw Error('Lighting GL error');
+            return Array.from(px);
+          };
+          const dark=sample();
+          lamp.block=25;active=[lamp];const warm=sample();
+          lamp.block=30;const cool=sample();
+          if(warm[0]<=dark[0]||cool[1]<=dark[1]||warm[0]<=cool[0]||cool[1]<=warm[1])
+            throw Error('Unexpected lamp colors: '+JSON.stringify({dark,warm,cool}));
+          out.push({experimental,meshBytes:renderer.meshBytes,drawCalls:renderer.calls,water:true,lighting:{dark,warm,cool}});
         }finally{session.stop();renderer.canvas.remove();}
       }
       return out;
