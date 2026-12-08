@@ -150,8 +150,9 @@ const Game = (() => {
       this.damageCool = 0;
       this.paused = true;
       this.pending = new Set();
-      this.busy = false;
-      this.chunkResult = null;
+      this.chunkSlots = [];
+      this.chunkResults = [];
+      this.chunkSchedule = null;
       this.chunkFrame = null;
       this.chunkTimer = null;
       this.alive = true;
@@ -170,22 +171,44 @@ const Game = (() => {
       this.stream(true);
     }
     startWorker() {
-      if (location.protocol === 'file:' && !globalThis.PRISMA_WORKER) return;
-      try {
-        this.worker = new Worker(globalThis.PRISMA_WORKER || 'js/worker.js');
-        this.worker.onmessage = (e) => this.queueChunkResult(e.data);
-        this.worker.onerror = () => {
-          this.worker.terminate();
-          this.worker = null;
-          // A completed result awaiting upload remains valid even if the worker exits.
-          if (this.chunkResult) return;
-          if (this.job) this.pending.add(key(this.job.cx, this.job.cz));
-          this.busy = false;
-          this.pump();
-        };
-      } catch {
-        this.worker = null;
+      const mobile = typeof document !== 'undefined' && document.body?.classList.contains('touchgame');
+      const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 0;
+      const count = !mobile && cores >= 6 && this.renderer.type === 'WebGL' ? 2 : 1;
+      const canWorker = typeof Worker !== 'undefined' &&
+        (typeof location === 'undefined' || location.protocol !== 'file:' || globalThis.PRISMA_WORKER);
+      for (let i=0; i<count && canWorker; i++) {
+        try {
+          const worker = new Worker(globalThis.PRISMA_WORKER || 'js/worker.js');
+          const slot = {worker, job:null, timer:null, completed:false};
+          this.chunkSlots.push(slot);
+          worker.onmessage = e => {
+            const job = slot.job, r = e.data;
+            if (!this.alive || !job || slot.completed || slot.worker !== worker) return;
+            if (!r || r.cx !== job.cx || r.cz !== job.cz || r.rev !== job.rev) {
+              this.workerFailed(slot);
+              return;
+            }
+            this.queueChunkResult(r,slot);
+          };
+          worker.onerror = () => this.workerFailed(slot);
+          worker.onmessageerror = () => this.workerFailed(slot);
+        } catch { break; }
       }
+      if (!this.chunkSlots.length) this.chunkSlots.push({worker:null,job:null,timer:null,completed:false});
+      this.chunkCacheLimit = Math.floor(175 / this.chunkSlots.length);
+    }
+    workerFailed(slot) {
+      if (!this.alive || !slot.worker) return;
+      slot.worker.terminate();
+      slot.worker = null;
+      if (!slot.completed && slot.job) {
+        this.pending.add(key(slot.job.cx,slot.job.cz));
+        slot.job = null;
+      }
+      this.pump();
+    }
+    chunkInFlight(k) {
+      return this.chunkSlots.some(s => s.job && key(s.job.cx,s.job.cz) === k);
     }
     stream(force = false) {
       const cx = Math.floor(this.p.x / 16),
@@ -212,94 +235,98 @@ const Game = (() => {
         for (let x = -r; x <= r; x++) {
           if (x * x + z * z > (r + 0.4) ** 2) continue;
           const k = key(cx + x, cz + z);
-          const inFlight = this.busy && this.job && key(this.job.cx, this.job.cz) === k &&
-            this.job.rev === (this.revs.get(k) || 0);
-          if (!this.chunks.has(k) && !inFlight) this.pending.add(k);
+          if (!this.chunks.has(k) && !this.chunkInFlight(k)) this.pending.add(k);
         }
       this.pump();
     }
     pump() {
-      if (this.busy || !this.pending.size || !this.alive) return;
-      let best,
-        dist = Infinity;
-      for (let k of this.pending) {
-        let [x, z] = k.split(',').map(Number),
-          d = (x - this.cx) ** 2 + (z - this.cz) ** 2 - (this.chunks.has(k) ? 100 : 0);
-        if (x === this.cx && z === this.cz && !this.chunks.has(k)) d = -Infinity;
-        if (d < dist) {
-          best = k;
-          dist = d;
+      if (!this.pending.size || !this.alive) return;
+      const workers = this.chunkSlots.filter(s=>s.worker);
+      const slots = workers.length ? workers : this.chunkSlots.slice(0,1);
+      for (const slot of slots) {
+        if (slot.job) continue;
+        // First spawn must be ready before parallel prefetch begins.
+        if (!this.ready && this.chunkSlots.some(s=>s.job)) break;
+        let best, dist = Infinity;
+        for (const k of this.pending) {
+          if (this.chunkInFlight(k)) continue;
+          const [x,z] = k.split(',').map(Number);
+          let d = (x-this.cx)**2+(z-this.cz)**2-(this.chunks.has(k)?100:0);
+          if (x===this.cx && z===this.cz && !this.chunks.has(k)) d=-Infinity;
+          if (d<dist) {best=k;dist=d;}
+        }
+        if (best===undefined) break;
+        this.pending.delete(best);
+        const [cx,cz]=best.split(',').map(Number), edits={};
+        for(let z=cz-1;z<=cz+1;z++) for(let x=cx-1;x<=cx+1;x++){
+          const k=key(x,z);
+          if(this.edits[k]) edits[k]={...this.edits[k]};
+        }
+        const job={cx,cz,rev:this.revs.get(best)||0,seed:this.seed,edits,
+          generator:this.generator,sites:this.sites,cacheLimit:this.chunkCacheLimit};
+        slot.job=job;
+        slot.completed=false;
+        if (slot.worker) {
+          try { slot.worker.postMessage(job); }
+          catch { this.workerFailed(slot); }
+        } else {
+          slot.timer=setTimeout(()=>{
+            slot.timer=null;
+            if(this.alive && slot.job===job) this.queueChunkResult(Voxel.makeJob(job,this.cache),slot);
+          },8);
         }
       }
-      this.pending.delete(best);
-      const [cx, cz] = best.split(',').map(Number),
-        edits = {};
-      for (let z = cz - 1; z <= cz + 1; z++)
-        for (let x = cx - 1; x <= cx + 1; x++) {
-          let k = key(x, z);
-          if (this.edits[k]) edits[k] = this.edits[k];
-        }
-      const job = {
-        cx,
-        cz,
-        rev: this.revs.get(best) || 0,
-        seed: this.seed,
-        edits,
-        generator: this.generator,
-        sites: this.sites,
-      };
-      this.job = job;
-      this.busy = true;
-      if (this.worker) this.worker.postMessage(job);
-      else
-        setTimeout(() => {
-          if (this.alive) this.received(Voxel.makeJob(job, this.cache));
-        }, 8);
     }
-    queueChunkResult(r) {
-      if (!this.alive) return;
-      // The initial chunk must not depend on a visible animation frame.
-      if (!this.ready || this.renderer.type !== 'WebGL' ||
-          typeof requestAnimationFrame !== 'function' ||
-          (typeof document !== 'undefined' && document.hidden)) {
-        this.received(r);
+    queueChunkResult(r,slot) {
+      if(!this.alive || !slot.job || slot.completed) return;
+      slot.completed=true;
+      if(!this.ready || this.renderer.type!=='WebGL' || typeof requestAnimationFrame!=='function' ||
+         (typeof document!=='undefined' && document.hidden)) {
+        this.received(r,slot);
         return;
       }
-      // Keep the single job busy until its mesh upload. At most one worker
-      // result is waiting, and uploads normally happen at most once per frame.
-      this.chunkResult = r;
-      const flush = () => { if (this.chunkResult === r) this.flushChunkResult(); };
-      this.chunkFrame = requestAnimationFrame(flush);
-      // Browsers may suspend animation frames when the tab is hidden.
-      this.chunkTimer = setTimeout(flush, 120);
+      this.chunkResults.push({r,slot});
+      this.scheduleChunkUpload();
+    }
+    scheduleChunkUpload() {
+      if(this.chunkSchedule || !this.chunkResults.length || !this.alive)return;
+      const token={};
+      this.chunkSchedule=token;
+      const flush=()=>{if(this.chunkSchedule===token)this.flushChunkResult();};
+      this.chunkFrame=requestAnimationFrame(flush);
+      this.chunkTimer=setTimeout(flush,120);
     }
     flushChunkResult() {
-      if (!this.chunkResult) return false;
-      const result = this.chunkResult;
-      this.chunkResult = null;
-      if (this.chunkFrame !== null && typeof cancelAnimationFrame === 'function')
-        cancelAnimationFrame(this.chunkFrame);
+      if(this.chunkFrame!==null && typeof cancelAnimationFrame==='function')cancelAnimationFrame(this.chunkFrame);
       clearTimeout(this.chunkTimer);
-      this.chunkFrame = this.chunkTimer = null;
-      if (!this.alive) return false;
-      this.received(result);
+      this.chunkFrame=this.chunkTimer=this.chunkSchedule=null;
+      if(!this.alive || !this.chunkResults.length)return false;
+      // Prefer the player's current chunk, then the nearest result.
+      let best=0,dist=Infinity;
+      for(let i=0;i<this.chunkResults.length;i++){
+        const {r}=this.chunkResults[i], d=(r.cx-this.cx)**2+(r.cz-this.cz)**2;
+        if(d<dist){dist=d;best=i;}
+      }
+      const {r,slot}=this.chunkResults.splice(best,1)[0];
+      this.received(r,slot);
+      this.scheduleChunkUpload();
       return true;
     }
-    received(r) {
-      if (!this.alive) return;
-      this.busy = false;
-      const k = key(r.cx, r.cz);
-      if (Math.abs(r.cx - this.cx) <= this.radius + 1 && Math.abs(r.cz - this.cz) <= this.radius + 1) {
-        if (r.rev === (this.revs.get(k) || 0)) {
-          this.pending.delete(k); // A matching revision already satisfies this request.
-          this.chunks.set(k, { a: r.a });
-          this.renderer.install(k, r);
+    received(r,slot) {
+      if(!this.alive)return;
+      slot.job=null;slot.completed=false;
+      const k=key(r.cx,r.cz);
+      if(Math.abs(r.cx-this.cx)<=this.radius+1 && Math.abs(r.cz-this.cz)<=this.radius+1){
+        if(r.rev===(this.revs.get(k)||0)){
+          this.pending.delete(k);
+          this.chunks.set(k,{a:r.a});
+          this.renderer.install(k,r);
           this.relight(k);
-          if (!this.ready && this.chunks.has(key(this.cx, this.cz))) {
-            this.ready = true;
+          if(!this.ready && this.chunks.has(key(this.cx,this.cz))){
+            this.ready=true;
             this.signal('ready');
           }
-        } else this.pending.add(k);
+        }else this.pending.add(k);
       }
       this.pump();
     }
@@ -2075,11 +2102,16 @@ const Game = (() => {
       this.keys.clear();
       clearTimeout(this.debounce);
       clearTimeout(this.saveRetry);
-      this.worker?.terminate();
+      for (const slot of this.chunkSlots) {
+        slot.worker?.terminate();
+        clearTimeout(slot.timer);
+        slot.job=null;slot.completed=false;
+      }
       if (this.chunkFrame !== null && typeof cancelAnimationFrame === 'function')
         cancelAnimationFrame(this.chunkFrame);
       clearTimeout(this.chunkTimer);
-      this.chunkFrame = this.chunkTimer = this.chunkResult = null;
+      this.chunkFrame = this.chunkTimer = this.chunkSchedule = null;
+      this.chunkResults.length = 0;
       this.renderer.reset();
     }
   }
