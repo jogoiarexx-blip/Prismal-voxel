@@ -1197,6 +1197,7 @@
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
       'Quadro médio: ' + perf.avgMs + ' ms · p95: ' + perf.p95Ms + ' ms · amostras: ' + perf.samples,
       'Resolução dinâmica: ' + Math.round((renderer.dynamicScale || 1) * 100) + '%',
+      'Subchunks: ' + (g.sectionMeshes ? 'ativos (experimental)' : 'desativados') + ' · regiões sujas: ' + (g.sectionDirty?.size || 0),
       'Draw calls: ' + renderer.calls + ' · triângulos: ' + renderer.tris,
       'Chunks: ' + g.chunks.size + ' · jobs pendentes: ' + g.pending.size + ' · workers: ' + g.chunkSlots.filter(s=>s.worker).length + ' · em processamento: ' + g.chunkSlots.filter(s=>s.job && !s.completed).length + ' · malhas na fila: ' + g.chunkResults.length,
       'Persistência: ' + editedRegions.length + ' regiões alteradas · ' + editedBlocks + ' blocos editados · ' + chestCount + ' baús',
@@ -1284,6 +1285,7 @@
       'Opções',
       '<label class="field">Qualidade gráfica<select id="quality"><option value="0">Baixa · menor distância de visão</option><option value="1">Média · água e vegetação animadas</option><option value="2">Alta · maior distância de visão</option></select></label>' +
         '<label class="checkline"><input id="desktopDynamicResolution" type="checkbox"> Resolução dinâmica no PC (priorizar FPS)</label>' +
+        '<label class="checkline"><input id="sectionMeshes" type="checkbox"> Subchunks experimentais (reabra o mundo para aplicar)</label>' +
         slider('recuo', 'Distância da câmera externa', 2, 6, 0.1, settings.recuo || 3.7, ' m') +
         slider('fov', 'Campo de visão', 55, 100, 1, settings.fov, '°') +
         slider('sensitivity', 'Sensibilidade do mouse', 0.35, 2.5, 0.05, settings.sensitivity, '×') +
@@ -1313,6 +1315,7 @@
       ['noFlash', 'noFlash'],
       ['motion', 'motion'],
       ['desktopDynamicResolution', 'desktopDynamicResolution'],
+      ['sectionMeshes', 'sectionMeshes'],
       ['thirdPerson', 'thirdPerson'],
       ['invert', 'invert'],
       ['autoJump', 'autoJump'],
