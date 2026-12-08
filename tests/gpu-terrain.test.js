@@ -14,6 +14,13 @@ for(let i=0;i<=1440;i++){
     const l=lamps[k];assert.ok(Math.abs(packed[k*4+3]-(.97+.03*Math.sin(i/60*5+l[0]*1.3+l[2]*.7)))<1e-7);
   }
 }
+for(const id of [13,25,29,30,67,93,94,95,96,136])for(let i=0;i<120;i++){
+  const lamp=[1,64,2];lamp.block=id;
+  const packed=packLamps([lamp],i/60,new Float32Array(32))[3];
+  const kind=Math.floor(packed/2),strength=packed-kind*2;
+  assert.equal(kind,[29,30].includes(id)?1:[13,67].includes(id)?2:id===136?3:0);
+  assert.ok(strength>=.85999&&strength<=1.00001);
+}
 const GL=new Function(src.slice(src.indexOf('  class GLRender {'),src.indexOf('  // Back of the explorer'))+'\nreturn GLRender;')();
 let next=0,created=0,deleted=0,sub=0;
 const alive=new Set(),gl={ARRAY_BUFFER:1,STATIC_DRAW:2,
