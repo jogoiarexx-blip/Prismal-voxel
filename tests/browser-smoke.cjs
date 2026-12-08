@@ -87,7 +87,23 @@ const server=http.createServer(async(req,res)=>{
           lamp.block=30;const cool=sample();
           if(warm[0]<=dark[0]||cool[1]<=dark[1]||warm[0]<=cool[0]||cool[1]<=warm[1])
             throw Error('Unexpected lamp colors: '+JSON.stringify({dark,warm,cool}));
-          out.push({experimental,meshBytes:renderer.meshBytes,drawCalls:renderer.calls,water:true,lighting:{dark,warm,cool}});
+          // Force a storm from the deterministic timeline, then verify the
+          // real precipitation batch and the reduced-motion option.
+          let stormIndex=0;
+          while(stormIndex<1000&&Voxel.hash(stormIndex,17,session.seed^3981)<.91)stormIndex++;
+          if(stormIndex===1000)throw Error('Storm sample missing');
+          session.elapsed=stormIndex*150;session.region=null;session.misty=false;
+          session.p.x=8;session.p.y=72;session.p.z=8;session.previousEye=session.eye();
+          settings.motion=true;settings.weatherEffects=true;settings.quality=2;
+          renderer.draw(session,settings,1);
+          if(renderer.gl.getError()!==renderer.gl.NO_ERROR||renderer.rainDrops<=0||renderer.rainDrops>120)
+            throw Error('Rain rendering failed: '+renderer.rainDrops);
+          const rainDrops=renderer.rainDrops;
+          settings.motion=false;renderer.draw(session,settings,1);
+          if(renderer.rainDrops!==0||renderer.gl.getError()!==renderer.gl.NO_ERROR)throw Error('Reduced-motion rain failure');
+          settings.motion=true;settings.weatherEffects=false;renderer.draw(session,settings,1);
+          if(renderer.rainDrops!==0||renderer.gl.getError()!==renderer.gl.NO_ERROR)throw Error('Weather toggle failure');
+          out.push({experimental,meshBytes:renderer.meshBytes,drawCalls:renderer.calls,water:true,lighting:{dark,warm,cool},rainDrops});
         }finally{session.stop();renderer.canvas.remove();}
       }
       return out;
