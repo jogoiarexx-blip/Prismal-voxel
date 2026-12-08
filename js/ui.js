@@ -1198,7 +1198,7 @@
       'Quadro médio: ' + perf.avgMs + ' ms · p95: ' + perf.p95Ms + ' ms · amostras: ' + perf.samples,
       'Resolução dinâmica: ' + Math.round((renderer.dynamicScale || 1) * 100) + '%',
       'Draw calls: ' + renderer.calls + ' · triângulos: ' + renderer.tris,
-      'Chunks: ' + g.chunks.size + ' · jobs pendentes: ' + g.pending.size + ' · worker ocupado: ' + !!g.busy,
+      'Chunks: ' + g.chunks.size + ' · jobs pendentes: ' + g.pending.size + ' · workers: ' + g.chunkSlots.filter(s=>s.worker).length + ' · em processamento: ' + g.chunkSlots.filter(s=>s.job && !s.completed).length + ' · malhas na fila: ' + g.chunkResults.length,
       'Persistência: ' + editedRegions.length + ' regiões alteradas · ' + editedBlocks + ' blocos editados · ' + chestCount + ' baús',
       'XYZ: ' + [g.p.x,g.p.y,g.p.z].map(v=>Math.floor(v)).join(', ') + ' · chunk: ' + g.cx + ',' + g.cz,
       'Bioma: ' + ($('#biome').textContent || '-') + ' · seed: ' + g.meta.seed,
