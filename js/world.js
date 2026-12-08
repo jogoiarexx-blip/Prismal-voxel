@@ -1384,7 +1384,7 @@ const Voxel = (() => {
         for (const shape of shapeParts(shapeId)) emitSmallBox(x, y, z, shape, id);
       }
     // Small crossed quads follow the edited surface without adding collision objects.
-    function blade(x, y, z, angle, width, h, id, shade) {
+    function blade(x, y, z, angle, width, h, id, shade, taper=.65, lean=.06) {
       const dx = Math.cos(angle) * width,
         dz = Math.sin(angle) * width;
       for (const [u, v] of [
@@ -1396,9 +1396,9 @@ const Voxel = (() => {
         [-1, 1],
       ])
         solid.push(
-          x + u * dx * (1 - 0.65 * v) + v * 0.06,
+          x + u * dx * (1 - taper * v) + v * lean,
           y + h * v,
-          z + u * dz * (1 - 0.65 * v),
+          z + u * dz * (1 - taper * v),
           id,
           2,
           shade,
@@ -1419,19 +1419,32 @@ const Voxel = (() => {
         const gz = oz+z+.22+hash(ox+x,oz+z,seed^122)*.56;
         const variation = hash(ox+x,oz+z,seed^127);
         const a = roll*31;
-        const h = moss ? .16+variation*.27 : forest ? .28+variation*.35 : .18+variation*.38;
         const shade = ambient(roofHeight(x,z)>y+1 ? 2 : shadeLevel(x,y,z,2));
-        // Fern-like broader blades in the forest; low reeds on moss.
-        const width = forest ? .18 : moss ? .075 : .105;
-        blade(gx,y+1,gz,a,width,h,80,shade);
-        blade(gx,y+1,gz,a+1.57,width*.85,h*.78,80,shade);
-        if (forest && variation>.52 || moss && variation>.72)
-          blade(gx,y+1,gz,a+.78,width*.75,h*.63,80,shade);
-        if (roll < (moss ? .045 : .065)) {
-          const id = forest || moss ? 82 : 81;
-          // Two compact petals share the same stem and existing material batch.
-          blade(gx+.018,y+1+h*.73,gz,a,.12,.13,id,shade);
-          blade(gx+.018,y+1+h*.73,gz,a+1.57,.12,.13,id,shade);
+        // Five quads maximum per decorated column; deterministic and contained
+        // inside its empty cell. No new collision or saved blocks.
+        const flower=roll<(moss?.045:.065);
+        const shrub=!flower && forest && variation>.64;
+        const fern=!flower && !shrub && (forest || moss) && variation>.32;
+        const h=moss?.16+variation*.27:forest?.28+variation*.35:.18+variation*.38;
+        if(shrub){
+          blade(gx,y+1,gz,a,.19,h*.72,80,shade,.18,0);
+          blade(gx,y+1,gz,a+1.57,.19,h*.78,80,shade,.25,0);
+          blade(gx,y+1,gz,a+.78,.18,h*.85,80,shade,.42,0);
+        }else if(fern){
+          for(let i=0;i<3;i++)
+            blade(gx,y+1,gz,a+i*1.047,.17,h*(.74+i*.10),80,shade,.38,i===1?-.035:.035);
+        }else{
+          const width=flower?.055:forest?.14:moss?.075:.105;
+          blade(gx,y+1,gz,a,width,h,80,shade);
+          blade(gx,y+1,gz,a+1.57,width*.85,h*.78,80,shade);
+          if(flower){
+            const id=forest||moss?82:81;
+            const petal=.09+variation*.055;
+            blade(gx+.018,y+1+h*.73,gz,a,petal,.13,id,shade,.18,0);
+            blade(gx+.018,y+1+h*.73,gz,a+1.57,petal,.13,id,shade,.18,0);
+          }else if(variation>.78){
+            blade(gx,y+1,gz,a+.78,width*.70,h*.61,80,shade,.8,-.025);
+          }
         }
       }
     }
