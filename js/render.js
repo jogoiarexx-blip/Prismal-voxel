@@ -48,14 +48,14 @@ const View = (() => {
     return { ...basis({ yaw, pitch }), eye: pos, third: true };
   }
   const common =
-    'uniform vec3 eye,R,U,F; uniform vec2 proj; uniform float time,day,light,quality,mist,beacon,immersed; uniform vec3 sky,solarDir; uniform float terrainLOD,waterDepth; ';
+    'uniform vec3 eye,R,U,F; uniform vec2 proj; uniform float time,day,light,quality,mist,beacon,immersed; uniform vec3 sky,solarDir; uniform float terrainLOD,waterDepth; uniform vec4 weather; ';
   const vs =
     `attribute vec3 pos;attribute float id,face,ao;varying vec3 w;varying float mat,side,amb,deep;` +
     common +
     `
  void main(){w=pos;vec3 p=pos;if((id==6.||id==18.||id>=80.&&id<=82.)&&quality>0.){
  float wind=terrainLOD>.5?1.-smoothstep(36.,60.,length(pos-eye)):1.;
- if(wind>0.)p.x+=(id>=80.?.045:.018)*sin(time*1.6+p.z*.5+p.x*.37)*wind;
+ if(wind>0.)p.x+=(id>=80.?.045:.018)*sin(time*(1.6+weather.x*.8)+p.z*.5+p.x*.37)*wind*(1.+weather.x*.45);
  }
  vec3 d=p-eye;float z=dot(d,F);gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.12,z);mat=id;side=face;amb=ao;deep=z;}`;
   const fs =
@@ -340,11 +340,12 @@ const View = (() => {
  float shade=f==2.?1.0:(f==3.?.61:.80);
  vec3 nightSky=vec3(.20,.27,.43);
  vec3 daySky=mix(vec3(.66,.65,.77),vec3(.80,.85,.88),daylight);
- vec3 lighting=mix(nightSky,daySky,light)*shade*surfaceAO;
+ vec3 lighting=mix(nightSky,daySky,light)*shade*surfaceAO*(1.-weather.y*.23);
+ lighting+=vec3(.24,.28,.34)*weather.z*surfaceAO;
  float direct=max(0.,dot(normal,solarDir))*smoothstep(0.,.22,sunHeight)*(.45+.55*sunHeight);
  float exposure=smoothstep(.48,.92,surfaceAO);
  vec3 sunColor=mix(vec3(.32,.30,.23),vec3(.48,.25,.095),golden);
- lighting+=sunColor*direct*exposure;
+ lighting+=sunColor*direct*exposure*(1.-weather.y*.78);
  // Accumulate colored point lights in the existing bounded eight-light loop.
  vec3 torch=vec3(0.);
  for(int i=0;i<8;i++){
@@ -390,7 +391,7 @@ const View = (() => {
    }
    col=mix(col,sky,.12+.17*smoothstep(0.,10.,waterDepth));
  }
- float fog=immersed>.5?smoothstep(1.5,mix(24.,13.,smoothstep(0.,12.,waterDepth)),deep):smoothstep(36.-mist*12.,133.-mist*22.,deep);
+ float fog=immersed>.5?smoothstep(1.5,mix(24.,13.,smoothstep(0.,12.,waterDepth)),deep):smoothstep(36.-mist*12.-weather.w*10.,133.-mist*22.-weather.w*40.,deep);
  gl_FragColor=vec4(mix(col,sky,fog*.94),alpha);}`;
   const skyV =
     'attribute vec2 point;varying vec2 uv;void main(){uv=point;gl_Position=vec4(point,.9999,1.);}';
@@ -400,8 +401,8 @@ const View = (() => {
     `
  float noise2(vec2 p){return fract(sin(dot(p,vec2(11.27,71.81)))*4375.53);}
  void main(){vec3 d=normalize(F+R*uv.x/proj.x+U*uv.y/proj.y);vec3 c=mix(sky,mix(vec3(.024,.042,.112),vec3(.34,.64,.82),light),smoothstep(0.,.82,d.y));
- vec3 sun=solarDir;float sunD=length(d-sun);c+=vec3(.50,.32,.14)*exp(-sunD*9.)*light;
- if(max(abs(dot(d-sun,normalize(cross(sun,vec3(0.,1.,0.))))),abs(dot(d-sun,normalize(cross(sun,cross(sun,vec3(0.,1.,0.)))))))<.049&&dot(d,sun)>.96)c=vec3(1.,.9,.64);
+ vec3 sun=solarDir;float sunD=length(d-sun);c+=vec3(.50,.32,.14)*exp(-sunD*9.)*light*(1.-weather.y*.85);
+ if(max(abs(dot(d-sun,normalize(cross(sun,vec3(0.,1.,0.))))),abs(dot(d-sun,normalize(cross(sun,cross(sun,vec3(0.,1.,0.)))))))<.049&&dot(d,sun)>.96)c=mix(vec3(1.,.9,.64),c,weather.y);
  float twilight=(1.-smoothstep(.04,.42,abs(sun.y)))*exp(-abs(d.y)*5.);
  c+=vec3(.24,.085,.026)*twilight;
  float moonDist=distance(d,-sun);
@@ -412,14 +413,14 @@ const View = (() => {
  if(d.y>.07){
    vec2 stars=floor(d.xz*360./(d.y+.4));
    float star=noise2(stars);
-   if(star>.997)c+=vec3(.68,.79,1.)*smoothstep(.997,1.,star)*(1.-smoothstep(.04,.46,light));
+   if(star>.997)c+=vec3(.68,.79,1.)*smoothstep(.997,1.,star)*(1.-smoothstep(.04,.46,light))*(1.-weather.y);
  }
- if(d.y>.055&&quality>0.){
+ if(d.y>.055&&(quality>0.||weather.y>.25)){
    vec2 p=d.xz/(d.y+.025)*3.2+vec2(time*.008,0.);
    vec2 k=floor(p*vec2(1.5,3.))/vec2(1.5,3.);
    float n=sin(k.x*.46)+sin(k.y*.99)+sin(k.x*.81+k.y*.3);
-   float clouds=smoothstep(1.48,2.02,n)*smoothstep(.055,.30,d.y);
-   vec3 cloudColor=mix(vec3(.105,.15,.24),vec3(.94,.91,.84),light);
+   float clouds=smoothstep(1.48-weather.y*1.6,2.02-weather.y*1.4,n)*smoothstep(.055,.30,d.y);
+   vec3 cloudColor=mix(mix(vec3(.105,.15,.24),vec3(.94,.91,.84),light),vec3(.27,.32,.40)*(.35+.65*light),weather.y);
    c=mix(c,cloudColor,clouds*.72);
    if(quality>1.){
      float highCloud=sin(p.x*.23+p.y*.55)+sin(p.y*.61-p.x*.14);
@@ -430,12 +431,14 @@ const View = (() => {
  float ridge=.045+.022*sin(az*13.)+.018*sin(az*27.)+.009*sin(az*63.);
  if(d.y<ridge&&d.y>-.20)c=mix(c,vec3(.25,.35,.42)*(.4+.6*light),.34);
  if(beacon>.0 && d.y>.03){float band=exp(-abs(d.y-(.34+.12*sin(az*3.+time*.07)))*10.);c+=vec3(.085,.44,.34)*band*beacon;}
+ c=mix(c,sky,weather.y*.36)+vec3(.20,.24,.31)*weather.z;
  gl_FragColor=vec4(immersed>.5?sky:c,1.);}`;
   const lineV =
     'attribute vec3 pos;' +
     common +
     'void main(){vec3 d=pos-eye;float z=dot(d,F);gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.122,z);}';
   const lineF = 'precision mediump float;void main(){gl_FragColor=vec4(1.,.94,.64,.92);}';
+  const rainF = 'precision mediump float;uniform vec4 weather;uniform float light;void main(){gl_FragColor=vec4(.58,.72,.83,(.12+.24*light)*weather.x);}';
   function makeProgram(gl, vs, fs) {
     function comp(src, type) {
       let sh = gl.createShader(type);
@@ -470,10 +473,58 @@ const View = (() => {
       'mist', 'immersed', 'waterDepth',
       'beacon',
       'lamps',
-      'numLamps', 'solarDir', 'terrainLOD',
+      'numLamps', 'solarDir', 'terrainLOD', 'weather',
     ])
       u[n] = gl.getUniformLocation(prog, n === 'lamps' ? 'lamps[0]' : n);
     return { prog, a, u };
+  }
+  // Cosmetic weather is deterministic from the existing world seed and elapsed
+  // time. Smoothly blend between weather cells; no save-format migration.
+  function weatherAt(g,settings) {
+    if(settings.weatherEffects===false)return [0,0,0,0];
+    const time=Number.isFinite(g.elapsed)?Math.max(0,g.elapsed):0,seed=g.seed||0;
+    const period=150,index=Math.floor(time/period),f=time/period-index;
+    const smooth=f*f*(3-2*f);
+    const sample=i=>{
+      const r=Voxel.hash(i,17,seed^3981);
+      return r<.49?[0,.08]:r<.72?[0,.58]:r<.91?[.68,.88]:[1,1];
+    };
+    const a=sample(index),b=sample(index+1);
+    let rain=a[0]+(b[0]-a[0])*smooth,cloud=a[1]+(b[1]-a[1])*smooth;
+    // Arid regions have less rain; swamp and mist forests have denser haze.
+    if(g.region==='Planícies de Cinza')rain*=.45;
+    let haze=Math.min(1,rain*.62+cloud*.21+(g.misty?.18:0)+(g.region==='Pântano Luminescente'?.24:0));
+    let flash=0;
+    if(settings.motion!==false&&rain>.82){
+      const cycle=Math.floor(time/19),phase=time-cycle*19;
+      const center=4+Voxel.hash(cycle,71,seed^3982)*10;
+      flash=Math.max(0,1-Math.abs(phase-center)/.65)*.42;
+    }
+    return [rain,cloud,flash,haze];
+  }
+  function rainVertices(g,eye,quality,weather,out) {
+    if(weather[0]<.07)return 0;
+    const x0=Math.floor(eye[0]),y0=Math.floor(eye[1]),z0=Math.floor(eye[2]);
+    // Do not draw rain around a sheltered camera or in an unloaded region.
+    if(g.get(x0,y0,z0,true)<0)return 0;
+    for(let y=y0+1;y<Voxel.H;y++)if(Voxel.blocks[g.get(x0,y,z0)]?.solid)return 0;
+    const count=Math.floor(([32,72,120][quality]||32)*weather[0]);
+    const t=g.elapsed||0,seed=g.seed||0,fract=v=>v-Math.floor(v);
+    const ax=Math.floor(eye[0]/4)*4,az=Math.floor(eye[2]/4)*4;
+    let n=0;
+    for(let i=0;i<count;i++){
+      const x=ax+(Voxel.hash(i,13,seed^21)-.5)*18;
+      const z=az+(Voxel.hash(i,29,seed^23)-.5)*18;
+      const y=eye[1]-3+fract(Voxel.hash(i,47,seed^25)-t*(.85+.22*weather[0]))*11;
+      const ix=Math.floor(x),iy=Math.floor(y),iz=Math.floor(z);
+      if(g.get(ix,iy,iz,true)!==0||g.get(Math.floor(x+.10),Math.floor(y+.64),iz,true)!==0)continue;
+      let sheltered=false;
+      for(let yy=iy+1;yy<Voxel.H;yy++)if(Voxel.blocks[g.get(ix,yy,iz)]?.solid){sheltered=true;break;}
+      if(sheltered)continue;
+      out[n++]=x;out[n++]=y;out[n++]=z;
+      out[n++]=x+.10;out[n++]=y+.64;out[n++]=z;
+    }
+    return n;
   }
   function solarVector(day) {
     const angle=(day-.25)*6.283185, x=Math.cos(angle)*.72, y=Math.sin(angle), z=-.55;
@@ -565,6 +616,8 @@ const View = (() => {
       this.p = makeProgram(gl, vs, fs);
       this.skyP = makeProgram(gl, skyV, skyF);
       this.line = makeProgram(gl, lineV, lineF);
+      this.rainP = makeProgram(gl,lineV,rainF);
+      this.rainStaging = new Float32Array(120*6);
       this.meshes = new Map();
       this.activeAttributes = new Set();
       this.meshBytes=0;
@@ -576,6 +629,7 @@ const View = (() => {
       this.entityStaging = new Float32Array(0);
       this.lampStaging = new Float32Array(32);
       this.outline = gl.createBuffer();
+      this.rainBuffer = gl.createBuffer();
       gl.enable(gl.DEPTH_TEST);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       this.type = 'WebGL';
@@ -676,12 +730,14 @@ const View = (() => {
         c.height = he;
       }
       gl.viewport(0, 0, wi, he);
+      const weather=weatherAt(g,settings);
       const { r, u, f, eye, third } = camera(g, settings, alpha),
         underwater = g.get(...eye.map(Math.floor)) === 7,
         depth=underwater?cameraWaterDepth(g,eye):0,
         { l, c: sky } = tint(g,underwater,depth),
         py = 1 / Math.tan((settings.fov * Math.PI) / 360),
         self = this;
+      if(!underwater)for(let i=0;i<3;i++)sky[i]=sky[i]*(1-weather[1]*.43)+[.28,.34,.41][i]*weather[1]*.43;
       const px = (py * he) / wi;
       const glow = g.lights(30).length ? 1 : 0;
       const sun=solarVector(g.time), animationTime=settings.motion ? g.elapsed : 0;
@@ -704,6 +760,7 @@ const View = (() => {
         gl.uniform1f(p.u.quality, settings.quality); // motion freezes time independently
         gl.uniform1f(p.u.immersed,underwater?1:0);
         gl.uniform1f(p.u.waterDepth,depth);
+        gl.uniform4fv(p.u.weather,weather);
         gl.uniform1f(p.u.mist, g.misty ? 1 : 0);
         gl.uniform1f(p.u.beacon, glow);
       }
@@ -1037,6 +1094,20 @@ const View = (() => {
         for(const {mesh:m} of visible)geom(m.a,m.na);
         gl.depthMask(true);
         gl.disable(gl.BLEND);
+      }
+      // A single depth-tested line batch, only outdoors and when motion is enabled.
+      this.rainDrops=0;
+      if(!underwater&&settings.motion!==false&&weather[0]>.07){
+        const n=rainVertices(g,eye,settings.quality,weather,this.rainStaging);
+        if(n){
+          use(this.rainP);gl.bindBuffer(gl.ARRAY_BUFFER,this.rainBuffer);
+          gl.bufferData(gl.ARRAY_BUFFER,this.rainStaging.subarray(0,n),gl.DYNAMIC_DRAW);
+          this.attr(this.rainP.a.pos,3,0,0);
+          gl.enable(gl.BLEND);gl.depthMask(false);
+          gl.drawArrays(gl.LINES,0,n/3);
+          gl.depthMask(true);gl.disable(gl.BLEND);
+          this.calls++;this.rainDrops=n/6;
+        }
       }
       // Outline the aimed block and, when holding a construction piece, its destination.
       // Both reuse one tiny dynamic buffer; no persistent ghost mesh.
