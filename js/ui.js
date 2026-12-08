@@ -1199,6 +1199,7 @@
       'Resolução dinâmica: ' + Math.round((renderer.dynamicScale || 1) * 100) + '%',
       'Subchunks: ' + (g.sectionMeshes ? 'ativos (experimental)' : 'desativados') + ' · regiões sujas: ' + (g.sectionDirty?.size || 0),
       'Draw calls: ' + renderer.calls + ' · triângulos: ' + renderer.tris,
+      'Criaturas: ' + g.mobs.length + ' · desenhadas: ' + (renderer.mobsDrawn ?? '-') + ' · fora da câmera: ' + (renderer.mobsCulled ?? '-') + ' · LOD: ' + (renderer.mobsLOD ?? '-'),
       'Chunks: ' + g.chunks.size + ' · jobs pendentes: ' + g.pending.size + ' · workers: ' + g.chunkSlots.filter(s=>s.worker).length + ' · em processamento: ' + g.chunkSlots.filter(s=>s.job && !s.completed).length + ' · malhas na fila: ' + g.chunkResults.length,
       'Persistência: ' + editedRegions.length + ' regiões alteradas · ' + editedBlocks + ' blocos editados · ' + chestCount + ' baús',
       'XYZ: ' + [g.p.x,g.p.y,g.p.z].map(v=>Math.floor(v)).join(', ') + ' · chunk: ' + g.cx + ',' + g.cz,
@@ -1286,6 +1287,7 @@
       '<label class="field">Qualidade gráfica<select id="quality"><option value="0">Baixa · menor distância de visão</option><option value="1">Média · água e vegetação animadas</option><option value="2">Alta · maior distância de visão</option></select></label>' +
         '<label class="checkline"><input id="desktopDynamicResolution" type="checkbox"> Resolução dinâmica no PC (priorizar FPS)</label>' +
         '<label class="checkline"><input id="sectionMeshes" type="checkbox"> Subchunks experimentais (reabra o mundo para aplicar)</label>' +
+        '<label class="checkline"><input id="mobLOD" type="checkbox"> Simplificar pequenos detalhes de criaturas distantes</label>' +
         slider('recuo', 'Distância da câmera externa', 2, 6, 0.1, settings.recuo || 3.7, ' m') +
         slider('fov', 'Campo de visão', 55, 100, 1, settings.fov, '°') +
         slider('sensitivity', 'Sensibilidade do mouse', 0.35, 2.5, 0.05, settings.sensitivity, '×') +
@@ -1316,6 +1318,7 @@
       ['motion', 'motion'],
       ['desktopDynamicResolution', 'desktopDynamicResolution'],
       ['sectionMeshes', 'sectionMeshes'],
+      ['mobLOD', 'mobLOD'],
       ['thirdPerson', 'thirdPerson'],
       ['invert', 'invert'],
       ['autoJump', 'autoJump'],
