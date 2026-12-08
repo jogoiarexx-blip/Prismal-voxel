@@ -517,7 +517,7 @@ const View = (() => {
         self = this;
       const px = (py * he) / wi;
       const glow = g.lights(30).length ? 1 : 0;
-      const sun=solarVector(g.time), animationTime=settings.motion?g.elapsed:0;
+      const sun=solarVector(g.time), animationTime=settings.motion ? g.elapsed : 0;
       function use(p) {
         gl.useProgram(p.prog);
         gl.uniform3fv(p.u.R, r);
