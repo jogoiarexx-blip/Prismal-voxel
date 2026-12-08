@@ -598,6 +598,7 @@ const View = (() => {
       g.vertexAttribPointer(loc, size, g.FLOAT, false, stride, off);
     }
     clearAttributes() {
+      if(!this.activeAttributes)return;
       for(const loc of this.activeAttributes)this.gl.disableVertexAttribArray(loc);
       this.activeAttributes.clear();
     }
