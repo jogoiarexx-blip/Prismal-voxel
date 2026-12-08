@@ -103,7 +103,25 @@ const server=http.createServer(async(req,res)=>{
           if(renderer.rainDrops!==0||renderer.gl.getError()!==renderer.gl.NO_ERROR)throw Error('Reduced-motion rain failure');
           settings.motion=true;settings.weatherEffects=false;renderer.draw(session,settings,1);
           if(renderer.rainDrops!==0||renderer.gl.getError()!==renderer.gl.NO_ERROR)throw Error('Weather toggle failure');
-          out.push({experimental,meshBytes:renderer.meshBytes,drawCalls:renderer.calls,water:true,lighting:{dark,warm,cool},rainDrops});
+          // Furnished room: existing block IDs and shared opaque/glass batches.
+          const houseCache=new Map();
+          for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)houseCache.set(Voxel.key(x,z),{a:new Uint8Array(Voxel.H*256),top:75});
+          const house=houseCache.get('0,0').a;
+          for(let x=3;x<=12;x++)for(let z=3;z<=12;z++)house[Voxel.idx(x,63,z)]=(x+z)%2?74:8;
+          const finishes=[48,66,75,92,57,68,20,65];
+          for(let x=4;x<=11;x++)for(let y=64;y<=67;y++)house[Voxel.idx(x,y,4)]=finishes[x-4];
+          const furniture=[78,79,83,84,87,88,77,15];
+          for(let i=0;i<furniture.length;i++)house[Voxel.idx(4+i,64,6)]=furniture[i];
+          const furnished=Voxel.makeJob({cx:0,cz:0,seed:1,edits:{},sites:[],generator:5,rev:3,
+            ...(experimental?{sections:Array.from({length:Voxel.sectionCount},(_,i)=>i)}:{})},houseCache);
+          renderer.reset();renderer.install('0,0',furnished);session.chunks.set('0,0',{a:furnished.a});
+          session.p.x=8;session.p.y=64;session.p.z=10;session.p.yaw=0;session.p.pitch=-.16;
+          session.previousEye=session.eye();session.time=.5;active=[];
+          for(const quality of [0,1,2]){
+            settings.quality=quality;renderer.draw(session,settings,1);
+            if(renderer.gl.getError()!==renderer.gl.NO_ERROR||renderer.calls<3)throw Error('Architecture render failed');
+          }
+          out.push({experimental,meshBytes:renderer.meshBytes,drawCalls:renderer.calls,water:true,lighting:{dark,warm,cool},rainDrops,architecture:true});
         }finally{session.stop();renderer.canvas.remove();}
       }
       return out;
