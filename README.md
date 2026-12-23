@@ -1,3 +1,27 @@
+# Mundo Prisma v0.9.36 — Materiais compartilhados
+
+- Grama com bordas irregulares, folhas e musgo em dois tons, veios de madeira, pedra e terra com relevo sugerido pela cor. A água ganhou reflexos nas cristas e a névoa acompanha a distância de visão.
+- Uma textura procedural de 64 × 64 guarda quatro padrões em seus canais. O terreno, o modo sem WebGL e os blocos equipados usam os mesmos dados. Os blocos na mão usam uma única superfície auxiliar de 16 × 16, atualizada na troca do item.
+- Uma paleta de 256 entradas substitui a busca sequencial por cor. O WebGL envia a paleta e a textura uma vez por renderizador. A troca de mundo e de qualidade preserva ambas. Os níveis menores da textura reduzem a cintilação à distância.
+- A fonte compartilhada ocupa 16 KiB de dados na CPU. A paleta e a textura com todos os níveis de detalhe somam 22.868 bytes de dados no WebGL, sem contar a memória interna do driver. O relatório de pausa mostra esses valores. Nenhuma imagem externa foi adicionada.
+- Ajustes de posição do item equipado e das dicas no celular. Os IDs, o gerador, os salvamentos e as malhas do mundo permanecem iguais aos da v0.9.35.
+
+## Comparação local
+
+O teste usou Chromium 158 com SwiftShader, 49 regiões, a semente `prisma-ci-smoke` e três posições fixas. Cada versão desenhou 18 quadros por qualidade após o aquecimento, alternando a ordem de execução. A medição inclui a leitura síncrona de um pixel para aguardar a conclusão do desenho.
+
+| Qualidade | Resolução interna | Mediana v0.9.35 | Mediana v0.9.36 |
+| --- | --- | ---: | ---: |
+| Baixa | 336 × 189 | 417,9 ms | 126,5 ms |
+| Média | 422 × 238 | 554,1 ms | 179,9 ms |
+| Alta | 480 × 270 | 737,1 ms | 225,8 ms |
+
+As duas versões usaram 5.713.344 bytes de malhas e as mesmas quantidades de chamadas de desenho e triângulos por vista. Os tempos são específicos deste teste por software. O desempenho em placas de vídeo e celulares físicos ainda precisa ser medido.
+
+Com Playwright e Chromium instalados, rode `node tests/materials-benchmark.cjs ../anterior .` na raiz do projeto, usando uma cópia da v0.9.35 em `../anterior`. Para testar somente a versão atual, rode `node tests/materials-benchmark.cjs`. Os testes de regressão dos materiais ficam em `tests/materials.test.cjs` e `tests/browser-smoke.cjs`.
+
+---
+
 # Mundo Prisma v0.9.35 — Evolução gráfica
 
 - Materiais naturais, água por profundidade, espuma nas margens, vegetação variada, iluminação colorida, cavernas, clima e acabamentos de construção.

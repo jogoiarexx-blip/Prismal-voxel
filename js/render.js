@@ -3,6 +3,97 @@ const View = (() => {
   const palette = Voxel.blocks.map((b) =>
     [0, 2, 4].map((i) => parseInt(b.hex.slice(i, i + 2), 16) / 255),
   );
+  // One repeatable 4 × 4 block swatch, packed as independent grayscale
+  // patterns. The masks have no block colors, so different biomes, ores and
+  // building pieces can share them. Generate the source once on first use.
+  const detailSize = 64, pixelsPerBlock = 16, paletteWidth = 256;
+  // The software renderer and the equipped block read the same source
+  // pixels uploaded to WebGL. No canvases or texture copies per material.
+  let detailPixels;
+  const pattern = new Uint8Array(paletteWidth);
+  for (const id of [1, 6, 17, 18, 19, 80]) pattern[id] = 1;
+  for (const id of [2, 3, 4, 9, 10, 11, 20, 32, 33, 34, 48, 54, 66, 69, 70, 71, 72, 74]) pattern[id] = 2;
+  for (const id of [5, 27, 91]) pattern[id] = 3;
+  // Bit 2 transposes the grain on sawn timber.
+  for (const id of [8, 12, 49, 50, 51, 52, 53, 68, 83, 84]) pattern[id] = 3 | 4;
+  const materials = {
+    detailSize, pixelsPerBlock, pattern,
+    get detail() { return detailPixels || (detailPixels = makeDetail()); },
+  };
+  function makeDetail() {
+    const size = detailSize, mask = size - 1;
+    const data = new Uint8Array(size * size * 4);
+    const at = (x, y) => ((y & mask) * size + (x & mask)) * 4;
+    const hash = Voxel.hash;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const i = at(x, y);
+        const grit = hash(x, y, 810);
+        // Jitter the outlines of patches by a texel, wrapping at the edges.
+        const u = (x + Math.floor(grit * 3) - 1) & mask;
+        const v = (y + Math.floor(hash(x, y, 811) * 3) - 1) & mask;
+        data[i] = grit * 256;
+        data[i + 1] = 46 + 86 * hash(u >> 3, v >> 3, 812) +
+          70 * hash(u >> 2, v >> 2, 813) + 48 * hash(x >> 1, y >> 1, 814);
+        data[i + 2] = 52 + 100 * hash(u >> 2, v >> 1, 815) + 55 * hash(x >> 1, y >> 1, 816);
+        const shaft = (x + Math.round(Math.sin(y * Math.PI / 16 + (x >> 3)))) & mask;
+        data[i + 3] = 20 + 95 * hash(shaft, y >> 4, 817) + 75 * hash(shaft >> 1, y >> 3, 818) + 45 * grit;
+      }
+    }
+    // Lit tips, recessed leaves and split stones. Stamps crossing a tile
+    // boundary continue on the other side, including at negative world UVs.
+    for (let i = 0; i < 180; i++) {
+      const x = Math.floor(hash(i, 1, 819) * size), y = Math.floor(hash(i, 2, 819) * size);
+      const sign = i % 2 ? 1 : -1;
+      data[at(x, y) + 1] = 55;
+      data[at(x + sign, y + 1) + 1] = 194;
+      data[at(x + sign, y + 2) + 1] = 231;
+      if (i % 3) continue;
+      data[at(x, y) + 2] = 28;
+      data[at(x + sign, y) + 2] = 45;
+      data[at(x, y + 1) + 2] = 230;
+      data[at(x + sign, y + 1) + 2] = 185;
+    }
+    return data;
+  }
+  function makePalette() {
+    const data = new Uint8Array(paletteWidth * 4);
+    palette.forEach((rgb, i) => {
+      for (let j = 0; j < 3; j++) data[i * 4 + j] = Math.round(rgb[j] * 255);
+      // Alpha is unused by the base color. Store grain orientation here.
+      data[i * 4 + 3] = pattern[i] & 4 ? 255 : 0;
+    });
+    return data;
+  }
+  function uploadMaterials(gl, program) {
+    // These units belong to this WebGL renderer for its whole lifetime.
+    // Changing worlds, rebuilding a chunk or switching quality keeps both.
+    let bytes = 0;
+    function upload(unit, name, width, height, data, repeat) {
+      const texture = gl.createTexture();
+      if (!texture) throw Error('WebGL: ' + name);
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      const target = gl.TEXTURE_2D;
+      gl.bindTexture(target, texture);
+      gl.texParameteri(target, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+      gl.texParameteri(target, gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+      gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, repeat ? gl.NEAREST_MIPMAP_LINEAR : gl.NEAREST);
+      gl.texImage2D(target, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      gl.uniform1i(gl.getUniformLocation(program, name), unit);
+      bytes += data.byteLength;
+      if (repeat) {
+        gl.generateMipmap(target);
+        for (let n = width >> 1; n; n >>= 1) bytes += 4 * n * n;
+      }
+      return texture;
+    }
+    gl.useProgram(program);
+    const colors = upload(0, 'colors', paletteWidth, 1, makePalette(), false);
+    const detail = upload(1, 'detail', detailSize, detailSize, materials.detail, true);
+    gl.activeTexture(gl.TEXTURE0);
+    return { colors, detail, bytes };
+  }
   const basis = (p) => {
     const s = Math.sin(p.yaw),
       c = Math.cos(p.yaw),
@@ -55,7 +146,7 @@ const View = (() => {
     `
  void main(){w=pos;vec3 p=pos;if((id==6.||id==18.||id>=80.&&id<=82.)&&quality>0.){
  float wind=terrainLOD>.5?1.-smoothstep(36.,60.,length(pos-eye)):1.;
- if(wind>0.)p.x+=(id>=80.?.045:.018)*sin(time*(1.6+weather.x*.8)+p.z*.5+p.x*.37)*wind*(1.+weather.x*.45);
+ if(wind>0.)p.x+=(id>=80.?.045*smoothstep(0.,.18,fract(pos.y)):.018)*sin(time*(1.6+weather.x*.8)+p.z*.5+p.x*.37)*wind*(1.+weather.x*.45);
  }
  vec3 d=p-eye;float z=dot(d,F);gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.12,z);mat=id;side=face;amb=ao;deep=z;}`;
   const fs =
@@ -64,324 +155,319 @@ const View = (() => {
     `
  uniform vec4 lamps[8];uniform float numLamps;
  float rnd(vec2 p){vec3 a=fract(vec3(p.xyx)*.1031);a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
- vec3 color(float id){` +
-    palette
-      .map(
-        (c, i) => 'if(id<' + (i + 0.5) + ')return vec3(' + c.map((n) => n.toFixed(4)).join(',') + ');',
-      )
-      .join('') +
-    `return vec3(.7);}
- void main(){float m=floor(mat+.5),f=floor(side+.5);vec2 uv=f<2.?w.zy:(f<4.?w.xz:w.xy);vec2 px=floor(uv*12.);float pix=rnd(px),large=rnd(floor(uv*3.)),cell=rnd(floor(uv+.0001));
- vec3 col=color(m);float pat=(pix-.5)*.105+(large-.5)*.105+(cell-.5)*.06;float alpha=1.;float surfaceAO=amb;float mineralGlow=0.;
- // Natural materials use world-space coordinates, continuous across greedy quads.
- if(m==1.||m==17.){
-   float tintField=smoothstep(.14,.86,large);
-   vec3 grassDark=m==1.?vec3(.37,.48,.19):vec3(.22,.39,.28);
-   vec3 grassLight=m==1.?vec3(.62,.70,.32):vec3(.42,.61,.46);
-   vec3 grass=mix(grassDark,grassLight,tintField);
-   float grassEdge=.76+.13*rnd(vec2(floor(uv.x*6.),floor(w.y)));
-   if(f==2.)col=grass*(.94+.12*cell);
-   else if(f==3.)col=color(2.);
-   else{
-     col=mix(color(2.)*(.89+.19*large),grass,step(grassEdge,fract(w.y)));
-     col*=1.-.12*(1.-smoothstep(.025,.12,abs(fract(w.y)-grassEdge)));
+ uniform sampler2D colors,detail;
+ uniform float fogRange;
+ vec4 material(float id){return texture2D(colors,vec2((id+.5)/${paletteWidth}.,.5));}
+ void main(){
+ float m=floor(mat+.5),f=floor(side+.5);
+ vec2 uv=f<2.?w.zy:(f<4.?w.xz:w.xy);
+ // Sample before branching. Texture derivatives remain valid for mip selection
+ // across large greedy quads. Grain runs along boards and up tree trunks.
+ vec4 swatch=material(m);
+ bool boards=swatch.a>.5;
+ vec4 tex=texture2D(detail,(boards?uv.yx:uv)*${pixelsPerBlock / detailSize});
+ float pix=tex.r,large=tex.b,cell=rnd(floor(uv));
+ vec3 normal=f==0.?vec3(1.,0.,0.):f==1.?vec3(-1.,0.,0.):f==2.?vec3(0.,1.,0.):f==3.?vec3(0.,-1.,0.):f==4.?vec3(0.,0.,1.):vec3(0.,0.,-1.);
+ vec3 base=swatch.rgb,col=base;
+ float pat=(pix-.5)*.084+(large-.5)*.10+(cell-.5)*.055;
+ float alpha=1.,surfaceAO=amb,mineralGlow=0.;
+ // Fine features blend into the material color on distant slopes.
+ float nearDetail=1.-smoothstep(8.,32.,deep);
+ // Keep outdoor pixels out of the prop and character branches.
+ if(m<=7.||(m>=17.&&m<=19.)||m==27.||m==32.||m==33.||m==54.||m==91.||(m>=80.&&m<=82.)){
+   if(m==1.||m==17.||m==2.){
+     vec3 soil=mix(vec3(.345,.225,.155),vec3(.64,.45,.29),tex.b);
+     soil*=.94+.12*cell;
+     if(m==2.||f==3.)col=soil;
+     else{
+       float blade=clamp(tex.g*1.12-.10,0.,1.);
+       vec3 meadow=m==1.?mix(vec3(.215,.425,.185),vec3(.645,.75,.32),blade):
+                           mix(vec3(.12,.37,.28),vec3(.41,.69,.50),blade);
+       meadow*=.94+.12*cell;
+       if(f==2.)col=meadow;
+       else{
+         float edge=.625+.0625*floor(4.*rnd(vec2(floor(uv.x*8.),floor(w.y))));
+         float hem=fract(w.y)-edge;
+         soil*=1.-.25*(1.-smoothstep(.0,.125,abs(hem)))*nearDetail;
+         meadow*=.81+.19*smoothstep(.0,.24,hem);
+         col=mix(soil,meadow,step(0.,hem));
+       }
+     }
+     pat*=.42;
    }
-   pat*=.62;
- }
- if(m==2.){
-   col=mix(vec3(.36,.235,.14),vec3(.66,.47,.28),smoothstep(.10,.90,large));
-   col*=.94+.12*cell;
-   pat*=.68;
- }
- if(m==3.){
-   // Angular mineral strata, not a repeated outline around each block.
-   float strata=fract((uv.y+floor(uv.x*2.)*.075)*2.4+(large-.5)*.18);
-   float fissure=1.-smoothstep(.025,.12,strata);
-   col=mix(vec3(.41,.43,.43),vec3(.66,.64,.58),large);
-   col*=1.-.18*fissure;
-   // Cooler strata below the surface, with a small rust tint in exposed fissures.
-   float cavern=1.-smoothstep(.46,.82,amb);
-   col=mix(col,col*vec3(.82,.92,1.06),cavern*.48);
-   if(quality>0.)col=mix(col,vec3(.50,.36,.25),fissure*smoothstep(.75,.96,cell)*.20);
-   pat*=.77;
- }
- // Botanical surfaces retain their original block IDs and atlas-free batching.
- if(m==5.||m==27.){
-   if(f==2.||f==3.){
-     vec2 q=abs(fract(uv)-.5);float rings=max(q.x,q.y);
-     col*=.92+.20*smoothstep(.25,.48,rings)+.11*sin(rings*65.);
-     col=mix(col,col*.63,smoothstep(.40,.49,rings));
-   }else{
-     float bark=rnd(vec2(floor(uv.x*13.),floor(uv.y*1.8)));
-     col*=.79+.35*bark;pat*=.60;
-     if(quality>0.){
-       float seam=1.-smoothstep(.035,.12,fract(uv.x*5.+(large-.5)*.18));
-       col*=1.-.16*seam;
-       vec2 knotUV=fract(uv*vec2(1.,.5))-.5;
-       float knot=max(abs(knotUV.x)*1.8,abs(knotUV.y));
-       col*=1.-.16*(1.-smoothstep(.035,.16,knot))*step(.76,cell);
+   if(m==3.||m==54.){
+     float strata=fract((uv.y+floor(uv.x*2.)*.075)*2.4+(large-.5)*.18);
+     float fissure=(1.-smoothstep(.025,.12,strata))*nearDetail;
+     col=mix(vec3(.35,.385,.44),vec3(.70,.67,.60),large);
+     col*=1.-.18*fissure;
+     float cavern=1.-smoothstep(.46,.82,amb);
+     col=mix(col,col*vec3(.82,.92,1.06),cavern*.48);
+     if(quality>0.)col=mix(col,vec3(.50,.36,.25),fissure*smoothstep(.75,.96,cell)*.20);
+     pat*=.65;
+   }
+   if(m==91.||m==5.||m==27.){
+     if(f==2.||f==3.){
+       vec2 q=abs(fract(uv)-.5);
+       float rings=max(q.x,q.y);
+       col*=1.+.10*sin(rings*65.)*nearDetail;
+       col=mix(col,col*.61,smoothstep(.40,.47,rings));
+     }else{
+       col*=.68+.70*tex.a;pat*=.45;
+       if(quality>0.&&nearDetail>0.){
+         float seam=1.-smoothstep(.035,.12,fract(uv.x*5.+(large-.5)*.18));
+         vec2 knotUV=fract(uv*vec2(1.,.5))-.5;
+         float knot=max(abs(knotUV.x)*1.8,abs(knotUV.y));
+         col*=1.-nearDetail*(.16*seam+.16*(1.-smoothstep(.035,.16,knot))*step(.76,cell));
+       }
      }
    }
- }
- if(m==6.||m==18.){
-   float cluster=rnd(floor(uv*5.));
-   vec3 shadeLeaf=m==6.?vec3(.20,.39,.14):vec3(.14,.33,.29);
-   vec3 tipLeaf=m==6.?vec3(.47,.66,.22):vec3(.29,.55,.43);
-   col=mix(shadeLeaf,tipLeaf,smoothstep(.19,.83,cluster));
-   // Stable canopy tint across all faces of the same leaf block.
-   vec3 inward=f==0.?vec3(-.01,0.,0.):f==1.?vec3(.01,0.,0.):f==2.?vec3(0.,-.01,0.):f==3.?vec3(0.,.01,0.):f==4.?vec3(0.,0.,-.01):vec3(0.,0.,.01);
-   vec3 leafCell=floor(w+inward);
-   float canopy=rnd(leafCell.xz+vec2(leafCell.y*13.7,leafCell.y*3.1));
-   col*=.86+.28*canopy;
-   col*=.91+.16*pix;pat*=.52;
-   if(quality>0.){
-     float leafEdge=smoothstep(.48,.85,cluster);
-     col+=leafEdge*vec3(.045,.058,.018)*(f==2.?1.:.6);
-     col*=.95+.10*cell;
-     vec2 leafUV=abs(fract(uv*4.)-.5);
-     float vein=1.-smoothstep(.025,.09,abs(leafUV.x-leafUV.y*.68));
-     col+=vec3(.038,.047,.012)*vein*smoothstep(.24,.80,cluster);
+   if(m==6.||m==18.){
+     vec3 shadeLeaf=m==6.?vec3(.10,.30,.15):vec3(.065,.29,.265);
+     vec3 tipLeaf=m==6.?vec3(.55,.735,.23):vec3(.305,.645,.485);
+     col=mix(shadeLeaf,tipLeaf,smoothstep(.10,.94,tex.g));
+     vec3 leafCell=floor(w-normal*.01);
+     float canopy=rnd(leafCell.xz+vec2(leafCell.y*13.7,leafCell.y*3.1));
+     col*=.88+.24*canopy;
+     col+=vec3(.10,.09,.02)*smoothstep(.72,.91,tex.g)*(f==2.?1.:.6);
+     pat*=.62;
    }
- }
- if(m==19.){
-   col=mix(vec3(.17,.30,.18),vec3(.44,.60,.31),smoothstep(.20,.80,large));
-   col*=.92+.16*cell;pat*=.56;
- }
- if(m==4.){
-   float ripple=sin(uv.x*12.+uv.y*6.+(large-.5)*1.4);
-   col=mix(vec3(.66,.54,.34),vec3(.89,.81,.59),.48+.16*ripple+.22*cell);
-   pat*=.35;
- }
- if(m==32.){
-   float vein=abs(fract(uv.x*2.+uv.y*.75+(large-.5)*.15)-.5);
-   col=mix(vec3(.38,.66,.76),vec3(.83,.95,.98),1.-smoothstep(.025,.12,vein));
-   col*=.89+.19*large;pat*=.28;
- }
- if(m==33.){
-   col=mix(vec3(.23,.24,.29),vec3(.47,.46,.49),large);
-   col=mix(col,vec3(.52,.39,.30),smoothstep(.78,.96,cell)*.28);pat*=.64;
- }
- if(m==8.||m==12.||m==15.||m==49.||m==50.||m==51.||m==52.||m==53.||m==55.||m==57.||m==58.||m==59.||m==60.||m==61.||m==62.||m==63.||m==64.||m==68.||m==77.||m==78.||m==79.){if(fract(uv.y*3.)<.08||fract(uv.x+floor(uv.y*3.)*.37)<.035)col*=.6;if(m==12.&&f==2.&&min(fract(uv.x*3.),fract(uv.y*3.))<.12)col*=.59;if(m==15.&&f!=2.&&fract(w.y)>.46&&fract(w.y)<.61)col*=.5;}
- // Handcrafted stations share the original palette but have distinct grain,
- // fine seams and hardware highlights, with no texture downloads.
- if(m==8.||m==68.||m==12.||m==83.||m==84.){
-   // Reuse the existing palette and shared world-space noise for all timber.
-   vec2 plankUV=uv*vec2(1.,3.);
-   float row=floor(plankUV.y);
-   float grain=quality>0.?sin(uv.x*32.+sin(uv.y*7.)*.9):pix*2.-1.;
-   float board=rnd(vec2(floor(plankUV.x+row*.37),row));
-   col*=.88+.19*board+.035*grain;
-   col*=mix(.73,1.,smoothstep(.015,.075,fract(plankUV.y)));
-   if(m==12.&&f==2.&&fract(uv.x*4.)<.035)col*=.74;
-   if(m==83.&&f==5.&&abs(fract(uv.x*2.)-.5)<.025)col*=.70;
-   if(m==84.&&f!=2.&&fract(uv.x*4.)<.04)col*=.78;
- }
- if(m==35.||m==73.){float glint=max(0.,sin(uv.y*43.+uv.x*17.));col*=.87+.20*glint;pat*=.30;}
- // Mineral veins: coherent patches rather than isolated random pixels.
- if(m==9.||m==10.||m==11.||m==34.){
-   vec2 oreUV=uv*4.;vec2 oreCell=floor(oreUV);vec2 q=abs(fract(oreUV)-.5);
-   float oreSeed=rnd(oreCell+vec2(m*.23,m*.61));
-   float edge=m==11.?q.x+q.y*.66:max(q.x,q.y);
-   float mask=step(.59,oreSeed)*(1.-smoothstep(.23,.39,edge));
-   vec3 mineral=m==9.?vec3(.12,.15,.17):m==10.?vec3(.81,.43,.21):m==34.?vec3(.68,.65,.57):vec3(.62,.35,.94);
-   float facet=fract((fract(oreUV.x)+fract(oreUV.y))*2.);
-   mineral*=.80+.35*facet;
-   if(quality>0.){
-     float glint=step(.73,facet)*step(.58,pix);
-     if(m==10.)mineral=mix(mineral,vec3(.94,.66,.38),glint*.48);
-     if(m==34.)mineral=mix(mineral,vec3(.86,.85,.78),glint*.50);
-     if(m==11.)mineral=mix(mineral,vec3(.87,.69,1.),glint*.70);
+   if(m==19.){
+     col=mix(vec3(.14,.30,.18),vec3(.44,.64,.32),smoothstep(.06,.90,tex.g));
+     col*=.92+.16*cell;pat*=.56;
    }
-   if(m==11.)mineralGlow=mask*(.65+.35*facet);
-   col=mix(color(3.)*(.90+.14*large),mineral,mask);pat*=.60;
- }
- if(m==14.&&f==4.&&fract(w.x)>.18&&fract(w.x)<.82&&fract(w.y)>.25&&fract(w.y)<.6)col*=.32;
- if(m==20.||m==26.){if(fract(uv.y*2.)<.08||fract(uv.x+floor(uv.y*2.)*.5)<.05)col*=.65;}
- if(m==16.||m==56.){
-   // Same transparent material for windows, doors and standalone glass.
-   float border=min(min(fract(uv.x),1.-fract(uv.x)),min(fract(uv.y),1.-fract(uv.y)));
-   float grazing=1.-clamp(abs(dot(normalize(eye-w),f<2.?vec3(1.,0.,0.):f<4.?vec3(0.,1.,0.):vec3(0.,0.,1.))),0.,1.);
-   alpha=.20+.18*grazing;
-   col=mix(color(m),sky,.24+.25*grazing);
-   if(border<.045){alpha=max(alpha,.62);col*=1.10;}
-   if(quality>0.){
-     float streak=abs(fract(uv.x*.9+uv.y*.55)-.5);
-     col=mix(col,vec3(.86,.95,.96),.22*(1.-smoothstep(.02,.065,streak)));
+   if(m==4.){
+     float ripple=sin(uv.x*12.+uv.y*6.+(large-.5)*1.4)*nearDetail;
+     col=mix(vec3(.66,.54,.34),vec3(.92,.84,.625),.33+.12*ripple+.18*cell+.34*large);
+     pat*=.29;
    }
-   pat*=.15;
- }
- if(m==7.){
-   // Existing AO float carries depth and four shoreline directions on water tops.
-   float code=f==2.?floor(amb-.1):0.;
-   surfaceAO=amb-code;
-   float depthBand=f==2.?mod(code,4.):2.;
-   float banks=floor(code/4.);
-   vec2 q=fract(w.xz);
-   float edge=1.;
-   if(mod(banks,2.)>=1.)edge=min(edge,1.-q.x);
-   if(mod(floor(banks/2.),2.)>=1.)edge=min(edge,q.x);
-   if(mod(floor(banks/4.),2.)>=1.)edge=min(edge,1.-q.y);
-   if(mod(floor(banks/8.),2.)>=1.)edge=min(edge,q.y);
-   vec3 V=normalize(eye-w);
-   vec3 N=vec3(0.,1.,0.);
-   float wave=0.;
-   float waveDetail=terrainLOD>.5?1.-smoothstep(36.,60.,length(eye-w)):1.;
-   if(quality>0.&&waveDetail>0.){
-     float a=w.x*1.8+w.z*.7+time*1.35;
-     float b=w.z*2.7-w.x*.42+time*1.1;
-     wave=(sin(a)+sin(b))*waveDetail;
-     N=normalize(vec3((.055*cos(a)-.023*cos(b))*waveDetail,1.,(.022*cos(a)+.075*cos(b))*waveDetail));
+   if(m==32.){
+     float vein=abs(fract(uv.x*2.+uv.y*.75+(large-.5)*.15)-.5);
+     col=mix(vec3(.38,.66,.76),vec3(.83,.95,.98),1.-smoothstep(.025,.12,vein));
+     col*=.89+.19*large;pat*=.28;
    }
-   if(f!=2.)N=f==0.?vec3(1.,0.,0.):f==1.?vec3(-1.,0.,0.):f==3.?vec3(0.,-1.,0.):f==4.?vec3(0.,0.,1.):vec3(0.,0.,-1.);
-   if(dot(N,V)<0.)N=-N;
-   float fres=pow(1.-clamp(dot(N,V),0.,1.),3.);
-   vec3 reflection=reflect(-V,N);
-   vec3 reflectedSky=mix(sky,mix(vec3(.028,.065,.15),vec3(.28,.56,.79),light),clamp(reflection.y,0.,1.));
-   float glint=quality>0.?pow(max(0.,dot(reflect(-solarDir,N),V)),32.)*max(0.,solarDir.y):0.;
-   float depthMix=depthBand/3.;
-   vec3 shallow=mix(vec3(.045,.18,.21),vec3(.12,.56,.48),light);
-   vec3 deepWater=mix(vec3(.018,.065,.12),vec3(.035,.23,.36),light);
-   col=mix(mix(shallow,deepWater,depthMix),reflectedSky,.17+fres*.73);
-   float foam=0.;
-   if(f==2.&&banks>0.){
-     float width=.09+.035*large;
-     if(quality>0.)width+=.025*wave;
-     foam=(1.-smoothstep(width*.5,width+.035,edge))*(.62+.38*pix);
+   if(m==33.){
+     col=mix(vec3(.23,.24,.29),vec3(.47,.46,.49),large);
+     col=mix(col,vec3(.52,.39,.30),smoothstep(.78,.96,cell)*.28);pat*=.64;
    }
-   col+=vec3(1.,.78,.42)*glint*.80+max(0.,wave-1.65)*vec3(.12,.19,.18)*light;
-   col=mix(col,vec3(.67,.82,.78),foam*(.35+.55*light));
-   pat*=.07;alpha=clamp(.28+.25*depthMix+.42*fres+.30*foam,.28,.97);
- }
- if(m==80.){
-   col=mix(vec3(.24,.41,.16),vec3(.50,.66,.27),large);
-   col*=.91+.15*cell;pat*=.40;
- }
- if(m==81.||m==82.){
-   vec3 flowerBase=color(m);
-   float variant=rnd(floor(w.xz));
-   if(m==81.)flowerBase=mix(flowerBase,variant>.5?vec3(.95,.52,.26):vec3(.98,.82,.53),.55);
-   else flowerBase=mix(flowerBase,variant>.5?vec3(.63,.56,.88):vec3(.60,.91,.79),.55);
-   col=mix(flowerBase*.77,flowerBase*1.18,smoothstep(.12,.85,pix));pat*=.25;
- }
- if(m==31.){vec2 tile=abs(fract(uv)-.5);float ring=abs(tile.x+tile.y-.29);col=mix(color(31.),vec3(.84,.62,.29),1.-smoothstep(.022,.045,ring));}
- if(m==28.||m==29.||m==30.){
-   vec2 t=abs(fract(uv)-.5);float diamond=t.x+t.y;
-   vec3 gem=m==28.?vec3(.32,.67,.66):vec3(.27,.97,.82);
-   col=mix(vec3(.22,.30,.31),gem,1.-smoothstep(.30,.34,diamond));
-   if(abs(diamond-.42)<.028)col=vec3(.93,.72,.34);
-   col+=gem*max(0.,.25-diamond)*2.;
- }
+   if(m==7.){
+     // Existing AO float carries depth and four shoreline directions on water tops.
+     float code=f==2.?floor(amb-.1):0.;
+     surfaceAO=amb-code;
+     float depthBand=f==2.?mod(code,4.):2.;
+     float banks=floor(code/4.);
+     vec2 q=fract(w.xz);
+     float edge=1.;
+     if(mod(banks,2.)>=1.)edge=min(edge,1.-q.x);
+     if(mod(floor(banks/2.),2.)>=1.)edge=min(edge,q.x);
+     if(mod(floor(banks/4.),2.)>=1.)edge=min(edge,1.-q.y);
+     if(mod(floor(banks/8.),2.)>=1.)edge=min(edge,q.y);
+     vec3 V=normalize(eye-w);
+     vec3 N=vec3(0.,1.,0.);
+     float wave=0.;
+     float waveDetail=terrainLOD>.5?1.-smoothstep(36.,60.,length(eye-w)):1.;
+     if(quality>0.&&waveDetail>0.){
+       float a=w.x*1.8+w.z*.7+time*1.35;
+       float b=w.z*2.7-w.x*.42+time*1.1;
+       wave=(sin(a)+sin(b))*waveDetail;
+       N=normalize(vec3((.055*cos(a)-.023*cos(b))*waveDetail,1.,(.022*cos(a)+.075*cos(b))*waveDetail));
+     }
+     if(f!=2.)N=normal;
+     if(dot(N,V)<0.)N=-N;
+     float fres=pow(1.-clamp(dot(N,V),0.,1.),3.);
+     vec3 reflection=reflect(-V,N);
+     vec3 reflectedSky=mix(sky,mix(vec3(.028,.065,.15),vec3(.28,.56,.79),light),clamp(reflection.y,0.,1.));
+     float glint=quality>0.?pow(max(0.,dot(reflect(-solarDir,N),V)),32.)*max(0.,solarDir.y):0.;
+     float depthMix=depthBand/3.;
+     vec3 shallow=mix(vec3(.045,.18,.21),vec3(.065,.62,.535),light);
+     vec3 deepWater=mix(vec3(.018,.065,.12),vec3(.025,.265,.445),light);
+     col=mix(mix(shallow,deepWater,depthMix),reflectedSky,.10+fres*.74);
+     float foam=0.;
+     if(f==2.&&banks>0.){
+       float width=.06+.09*tex.g;
+       if(quality>0.)width+=.025*wave;
+       foam=(1.-smoothstep(width*.32,width+.035,edge))*(.54+.46*pix);
+     }
+     // Short broken highlights follow the same two waves as the reflections.
+     float crest=smoothstep(1.48,1.96,wave)*(.22+.78*tex.g);
+     col+=vec3(1.,.78,.42)*glint*.80+crest*vec3(.23,.31,.30)*light;
+     col=mix(col,vec3(.67,.82,.78),foam*(.35+.55*light));
+     pat*=.07;alpha=clamp(.38+.32*depthMix+.32*fres+.26*foam,.38,.97);
+   }
+   if(m==80.){
+     float tip=smoothstep(.0,.44,floor(fract(w.y)*16.)/16.);
+     col=mix(vec3(.185,.35,.135),vec3(.565,.73,.245),tip);
+     col*=.80+.38*tex.g;pat*=.28;
+   }
+   if(m==81.||m==82.){
+     vec3 flowerBase=base;
+     float variant=rnd(floor(w.xz));
+     if(m==81.)flowerBase=mix(flowerBase,variant>.5?vec3(.95,.52,.26):vec3(.98,.82,.53),.55);
+     else flowerBase=mix(flowerBase,variant>.5?vec3(.63,.56,.88):vec3(.60,.91,.79),.55);
+     col=flowerBase*(.80+.29*pix+.22*step(.30,fract(w.y)));
+     pat*=.24;
+   }
+ }else{
+   if(boards||m==15.||m==55.||(m>=57.&&m<=64.)||(m>=77.&&m<=79.)){
+     if(fract(uv.y*3.)<.08||fract(uv.x+floor(uv.y*3.)*.37)<.035)col*=1.-.36*nearDetail;
+     if(m==12.&&f==2.&&min(fract(uv.x*3.),fract(uv.y*3.))<.12)col*=.59;
+     if(m==15.&&f!=2.&&fract(w.y)>.46&&fract(w.y)<.61)col*=.5;
+   }
+   // Handcrafted stations share the original palette but have distinct grain,
+   // fine seams and hardware highlights, with no texture downloads.
+   if(boards){
+     // Reuse the existing palette and shared world-space noise for all timber.
+     vec2 plankUV=uv*vec2(1.,3.);
+     float row=floor(plankUV.y);
+     float grain=tex.a-.5;
+     float board=rnd(vec2(floor(plankUV.x+row*.37),row));
+     col*=.88+.19*board+.34*grain;
+     col*=mix(.73,1.,smoothstep(.015,.075,fract(plankUV.y)));
+     if(m==12.&&f==2.&&fract(uv.x*4.)<.035)col*=.74;
+     if(m==83.&&f==5.&&abs(fract(uv.x*2.)-.5)<.025)col*=.70;
+     if(m==84.&&f!=2.&&fract(uv.x*4.)<.04)col*=.78;
+   }
+   if(m==35.||m==73.){float glint=max(0.,sin(uv.y*43.+uv.x*17.));col*=.87+.20*glint;pat*=.30;}
+   // Mineral veins: coherent patches rather than isolated random pixels.
+   if(m==9.||m==10.||m==11.||m==34.){
+     vec2 oreUV=uv*4.;vec2 oreCell=floor(oreUV);vec2 q=abs(fract(oreUV)-.5);
+     float oreSeed=rnd(oreCell+vec2(m*.23,m*.61));
+     float edge=m==11.?q.x+q.y*.66:max(q.x,q.y);
+     float mask=step(.59,oreSeed)*(1.-smoothstep(.23,.39,edge));
+     vec3 mineral=m==9.?vec3(.12,.15,.17):m==10.?vec3(.81,.43,.21):m==34.?vec3(.68,.65,.57):vec3(.62,.35,.94);
+     float facet=fract((fract(oreUV.x)+fract(oreUV.y))*2.);
+     mineral*=.80+.35*facet;
+     if(quality>0.){
+       float glint=step(.73,facet)*step(.58,pix);
+       if(m==10.)mineral=mix(mineral,vec3(.94,.66,.38),glint*.48);
+       if(m==34.)mineral=mix(mineral,vec3(.86,.85,.78),glint*.50);
+       if(m==11.)mineral=mix(mineral,vec3(.87,.69,1.),glint*.70);
+     }
+     if(m==11.)mineralGlow=mask*(.65+.35*facet);
+     col=mix(material(3.).rgb*(.90+.14*large),mineral,mask);pat*=.60;
+   }
+   if(m==14.&&f==4.&&fract(w.x)>.18&&fract(w.x)<.82&&fract(w.y)>.25&&fract(w.y)<.6)col*=.32;
+   if(m==20.||m==26.){if(fract(uv.y*2.)<.08||fract(uv.x+floor(uv.y*2.)*.5)<.05)col*=.65;}
+   if(m==16.||m==56.){
+     // Same transparent material for windows, doors and standalone glass.
+     float border=min(min(fract(uv.x),1.-fract(uv.x)),min(fract(uv.y),1.-fract(uv.y)));
+     float grazing=1.-clamp(abs(dot(normalize(eye-w),normal)),0.,1.);
+     alpha=.20+.18*grazing;
+     col=mix(base,sky,.24+.25*grazing);
+     if(border<.045){alpha=max(alpha,.62);col*=1.10;}
+     if(quality>0.){
+       float streak=abs(fract(uv.x*.9+uv.y*.55)-.5);
+       col=mix(col,vec3(.86,.95,.96),.22*(1.-smoothstep(.02,.065,streak)));
+     }
+     pat*=.15;
+   }
+   if(m==31.){vec2 tile=abs(fract(uv)-.5);float ring=abs(tile.x+tile.y-.29);col=mix(base,vec3(.84,.62,.29),1.-smoothstep(.022,.045,ring));}
+   if(m==28.||m==29.||m==30.){
+     vec2 t=abs(fract(uv)-.5);float diamond=t.x+t.y;
+     vec3 gem=m==28.?vec3(.32,.67,.66):vec3(.27,.97,.82);
+     col=mix(vec3(.22,.30,.31),gem,1.-smoothstep(.30,.34,diamond));
+     if(abs(diamond-.42)<.028)col=vec3(.93,.72,.34);
+     col+=gem*max(0.,.25-diamond)*2.;
+   }
 
- if(m>=38.&&m<=40.&&f==2.){float row=step(.48,fract(w.x*4.));col=mix(color(38.),color(m)*1.17,row);}
- if(m==46.&&f==2.)col=fract(w.z)>.68?vec3(.91,.84,.65):vec3(.59,.28,.23);
- if(m==36.){
-   float spots=smoothstep(.64,.88,rnd(floor(uv*7.)));
-   col=mix(vec3(.12,.32,.27),vec3(.38,.82,.59),smoothstep(.18,.83,large));
-   col=mix(col,vec3(.69,.98,.80),spots*.70);
-   mineralGlow=.36+.64*spots;pat*=.28;
- }
- if(m==48.||m==66.||m==69.||m==70.||m==71.||m==72.||m==74.){
-   if(fract(uv.y*3.)<.07 || fract(uv.x*2.+floor(uv.y*3.)*.5)<.045)col*=.7;
- }
- // Architectural finishes remain on the existing greedy terrain mesh.
- // Clay roof tiles use alternating rows, rounded highlights and a shadow lip.
- if(m==65.){
-   vec2 tileUV=uv*vec2(3.,4.);
-   float row=floor(tileUV.y), tileX=fract(tileUV.x+row*.5), tileY=fract(tileUV.y);
-   float edge=min(tileX,1.-tileX);
-   float ridge=sin(tileX*3.14159265);
-   float lip=smoothstep(.02,.10,tileY);
-   col*=.77+.29*ridge+.07*rnd(vec2(floor(tileUV.x+row*.5),row));
-   col*=mix(.66,1.,lip)*mix(.77,1.,smoothstep(.018,.07,edge));
-   col+=vec3(.075,.035,.014)*smoothstep(.80,.96,tileY);
-   col*=.94+.12*large;
-   pat*=.58;
- }
- if(m==66.){
-   vec2 brickUV=uv*vec2(2.,4.);
-   float row=floor(brickUV.y), bx=fract(brickUV.x+.5*row), by=fract(brickUV.y);
-   float mortar=min(min(bx,1.-bx),min(by,1.-by));
-   vec3 brick=color(66.)*(.86+.19*rnd(vec2(floor(brickUV.x+.5*row),row)));
-   brick*=.86+.14*smoothstep(.03,.12,mortar);
-   col=mix(vec3(.49,.42,.34),brick,smoothstep(.035,.075,mortar));
-   pat*=.65;
- }
- if(m==75.){
-   col*=.94+.10*large;
-   if(quality>0.)col*=.985+.015*sin(uv.x*10.+sin(uv.y*5.));
-   pat*=.25;
- }
- // Shared fabric treatment for cushions, blankets and carpets, using existing
- // materials rather than separate textures for each piece of furniture.
- if(m==87.||m==88.||m==115.||m==123.){
-   float stitch=step(.5,fract(uv.x*12.))*step(.5,fract(uv.y*12.));
-   col*=.90+.12*large+.035*stitch;
-   if(m==88.&&f==2.){
-     vec2 q=abs(fract(uv*2.)-.5);
-     float border=abs(max(q.x,q.y)-.41);
-     col=mix(col,col*.70,1.-smoothstep(.015,.055,border));
+   if(m>=38.&&m<=40.&&f==2.){float row=step(.48,fract(w.x*4.));col=mix(material(38.).rgb,base*1.17,row);}
+   if(m==46.&&f==2.)col=fract(w.z)>.68?vec3(.91,.84,.65):vec3(.59,.28,.23);
+   if(m==36.){
+     float spots=smoothstep(.64,.88,rnd(floor(uv*7.)));
+     col=mix(vec3(.12,.32,.27),vec3(.38,.82,.59),smoothstep(.18,.83,large));
+     col=mix(col,vec3(.69,.98,.80),spots*.70);
+     mineralGlow=.36+.64*spots;pat*=.28;
    }
-   pat*=.35;
- }
- if(m==48.||m==20.){
-   vec2 masonry=uv*vec2(2.,3.);
-   float row=floor(masonry.y);
-   vec2 tile=fract(masonry+vec2(row*.5,0.));
-   float edge=min(min(tile.x,1.-tile.x),min(tile.y,1.-tile.y));
-   vec3 stone=color(m)*(.83+.29*rnd(vec2(floor(masonry.x+row*.5),row)));
-   col=mix(vec3(.36,.37,.35),stone,smoothstep(.025,.072,edge));
-   pat*=.48;
- }
- if(m==57.||m==58.||m==59.||m==60.||m==61.||m==62.||m==63.||m==64.){
-   col*=.91+.16*large;
-   pat*=.44;
- }
- if(m==76.){
-   col=mix(col*.72,col*1.20,smoothstep(.22,.85,large));
-   pat*=.22;
- }
- if(m==91.){
-   if(f==2.||f==3.){
-     vec2 q=abs(fract(uv)-.5);
-     float ring=max(q.x,q.y);
-     col*=1.10+.11*sin(ring*63.);
-   }else{
-     float grain=sin(uv.x*48.+sin(uv.y*3.)*1.3);
-     col*=.91+.10*grain;
+   if(m==48.||m==66.||m==69.||m==70.||m==71.||m==72.||m==74.){
+     if(fract(uv.y*3.)<.07 || fract(uv.x*2.+floor(uv.y*3.)*.5)<.045)col*=.7;
    }
-   pat*=.6;
- }
- if(m==74.&&f==2.){
-   vec2 tile=fract(uv*2.);
-   float edge=min(min(tile.x,1.-tile.x),min(tile.y,1.-tile.y));
-   col=color(74.)*(.89+.16*rnd(floor(uv*2.)));
-   col*=mix(.62,1.,smoothstep(.018,.08,edge));
-   col*=.94+.09*large;
-   pat*=.50;
- }
- if(m==73.){if(fract(uv.x*5.)<.05)col*=.7;pat*=.7;}
- if(m==67.){col=mix(col,vec3(1.,.82,.43),.36);pat*=.3;}
- if(m==77.){if(fract(w.y*3.)<.13)col*=.52;else if(rnd(floor(uv*7.))>.42)col=mix(col,vec3(.61,.42,.25),.5);}
- // Character-only pixel patterns: no external creature textures, no texture memory.
- if(m>=105.&&m<=139.){
-    float fleck=rnd(floor(uv*9.)+vec2(m*.13,m*.27));
-    pat=(fleck-.5)*.11;
-    if(m==105.||m==107.||m==109.)col*=fleck>.71?.82:1.06;
-    if(m==111.){pat*=.33;col+=vec3(.045,.23,.19)*(0.4+0.6*sin(time*2.2+uv.x*4.));}
-    if(m==110.){pat=0.;col*=1.26;}
-    if(m==114.){col*=rnd(floor(uv*5.))>.5?1.14:.91;}
-    // Subtle tiny flecks and cow-hide irregular shapes, all procedural.
-    if(m==115.||m==123.){col*=.94+.09*rnd(floor(uv*7.));pat*=.75;}
-    if(m==118.||m==119.){pat*=.38;col*=.97+.045*rnd(floor(uv*6.));}
-    if(m==120.||m==121.){pat*=.55;col*=.91+.11*rnd(floor(uv*4.));}
-    if(m==116.||m==117.||m==122.)pat*=.4;
-    if(m==137.)col*=.85+.16*fleck;
-    if(m==138.)col*=.91+.08*fleck;
-    if(m==139.){pat=0.;col*=1.4;}
+   // Architectural finishes remain on the existing greedy terrain mesh.
+   // Clay roof tiles use alternating rows, rounded highlights and a shadow lip.
+   if(m==65.){
+     vec2 tileUV=uv*vec2(3.,4.);
+     float row=floor(tileUV.y), tileX=fract(tileUV.x+row*.5), tileY=fract(tileUV.y);
+     float edge=min(tileX,1.-tileX);
+     float ridge=sin(tileX*3.14159265);
+     float lip=smoothstep(.02,.10,tileY);
+     col*=.77+.29*ridge+.07*rnd(vec2(floor(tileUV.x+row*.5),row));
+     col*=mix(.66,1.,lip)*mix(.77,1.,smoothstep(.018,.07,edge));
+     col+=vec3(.075,.035,.014)*smoothstep(.80,.96,tileY);
+     col*=.94+.12*large;
+     pat*=.58;
+   }
+   if(m==66.){
+     vec2 brickUV=uv*vec2(2.,4.);
+     float row=floor(brickUV.y), bx=fract(brickUV.x+.5*row), by=fract(brickUV.y);
+     float mortar=min(min(bx,1.-bx),min(by,1.-by));
+     vec3 brick=base*(.86+.19*rnd(vec2(floor(brickUV.x+.5*row),row)));
+     brick*=.86+.14*smoothstep(.03,.12,mortar);
+     col=mix(vec3(.49,.42,.34),brick,smoothstep(.035,.075,mortar));
+     pat*=.65;
+   }
+   if(m==75.){
+     col*=.94+.10*large;
+     if(quality>0.)col*=.985+.015*sin(uv.x*10.+sin(uv.y*5.));
+     pat*=.25;
+   }
+   // Shared fabric treatment for cushions, blankets and carpets, using existing
+   // materials rather than separate textures for each piece of furniture.
+   if(m==87.||m==88.||m==115.||m==123.){
+     float stitch=step(.5,fract(uv.x*12.))*step(.5,fract(uv.y*12.));
+     col*=.90+.12*large+.035*stitch;
+     if(m==88.&&f==2.){
+       vec2 q=abs(fract(uv*2.)-.5);
+       float border=abs(max(q.x,q.y)-.41);
+       col=mix(col,col*.70,1.-smoothstep(.015,.055,border));
+     }
+     pat*=.35;
+   }
+   if(m==48.||m==20.){
+     vec2 masonry=uv*vec2(2.,3.);
+     float row=floor(masonry.y);
+     vec2 tile=fract(masonry+vec2(row*.5,0.));
+     float edge=min(min(tile.x,1.-tile.x),min(tile.y,1.-tile.y));
+     vec3 stone=base*(.83+.29*rnd(vec2(floor(masonry.x+row*.5),row)));
+     col=mix(vec3(.36,.37,.35),stone,smoothstep(.025,.072,edge));
+     pat*=.48;
+   }
+   if(m>=57.&&m<=64.){
+     col*=.91+.16*large;
+     pat*=.44;
+   }
+   if(m==76.){
+     col=mix(col*.72,col*1.20,smoothstep(.22,.85,large));
+     pat*=.22;
+   }
+   if(m==74.&&f==2.){
+     vec2 tile=fract(uv*2.);
+     float edge=min(min(tile.x,1.-tile.x),min(tile.y,1.-tile.y));
+     col=base*(.89+.16*rnd(floor(uv*2.)));
+     col*=mix(.62,1.,smoothstep(.018,.08,edge));
+     col*=.94+.09*large;
+     pat*=.50;
+   }
+   if(m==73.){if(fract(uv.x*5.)<.05)col*=.7;pat*=.7;}
+   if(m==67.){col=mix(col,vec3(1.,.82,.43),.36);pat*=.3;}
+   if(m==77.){if(fract(w.y*3.)<.13)col*=.52;else if(rnd(floor(uv*7.))>.42)col=mix(col,vec3(.61,.42,.25),.5);}
+   // Character accents use the same palette as the world.
+   if(m>=105.&&m<=139.){
+      float fleck=pix;
+      pat=(fleck-.5)*.11;
+      if(m==105.||m==107.||m==109.)col*=fleck>.71?.82:1.06;
+      if(m==111.){pat*=.33;col+=vec3(.045,.23,.19)*(0.4+0.6*sin(time*2.2+uv.x*4.));}
+      if(m==110.){pat=0.;col*=1.26;}
+      if(m==114.){col*=rnd(floor(uv*5.))>.5?1.14:.91;}
+      // Subtle tiny flecks and cow-hide irregular shapes, all procedural.
+      if(m==115.||m==123.){col*=.94+.09*rnd(floor(uv*7.));pat*=.75;}
+      if(m==118.||m==119.){pat*=.38;col*=.97+.045*rnd(floor(uv*6.));}
+      if(m==120.||m==121.){pat*=.55;col*=.91+.11*rnd(floor(uv*4.));}
+      if(m==116.||m==117.||m==122.)pat*=.4;
+      if(m==137.)col*=.85+.16*fleck;
+      if(m==138.)col*=.91+.08*fleck;
+      if(m==139.){pat=0.;col*=1.4;}
+   }
  }
 
  col+=pat;
- vec3 normal=f==0.?vec3(1.,0.,0.):f==1.?vec3(-1.,0.,0.):f==2.?vec3(0.,1.,0.):f==3.?vec3(0.,-1.,0.):f==4.?vec3(0.,0.,1.):vec3(0.,0.,-1.);
  // Broad skylight and warm directional sun; existing baked roof AO
  // suppresses direct sunlight in interiors without a shadow-map pass.
  float sunHeight=max(0.,solarDir.y);
@@ -389,13 +475,16 @@ const View = (() => {
  float golden=1.-smoothstep(.08,.50,sunHeight);
  float shade=f==2.?1.0:(f==3.?.61:.80);
  vec3 nightSky=vec3(.20,.27,.43);
- vec3 daySky=mix(vec3(.66,.65,.77),vec3(.80,.85,.88),daylight);
+ vec3 daySky=mix(vec3(.66,.65,.77),vec3(.75,.835,.945),daylight);
  vec3 lighting=mix(nightSky,daySky,light)*shade*surfaceAO*(1.-weather.y*.23);
  lighting+=vec3(.24,.28,.34)*weather.z*surfaceAO;
  float direct=max(0.,dot(normal,solarDir))*smoothstep(0.,.22,sunHeight)*(.45+.55*sunHeight);
  float exposure=smoothstep(.48,.92,surfaceAO);
- vec3 sunColor=mix(vec3(.32,.30,.23),vec3(.48,.25,.095),golden);
+ vec3 sunColor=mix(vec3(.39,.32,.205),vec3(.62,.285,.10),golden);
  lighting+=sunColor*direct*exposure*(1.-weather.y*.78);
+ // Blue sky fill in shade, warm light through sun-facing foliage.
+ lighting+=vec3(.025,.066,.12)*light*(1.-exposure)*surfaceAO;
+ if(m==6.||m==18.||m==80.)lighting+=vec3(.29,.21,.05)*max(0.,-dot(normal,solarDir))*daylight*(1.-weather.y);
  // Accumulate colored point lights in the existing bounded eight-light loop.
  vec3 torch=vec3(0.);
  for(int i=0;i<8;i++){
@@ -426,14 +515,18 @@ const View = (() => {
    emission=vec3(.018,.12,.095);
  }
  if(m==110.)lighting=max(lighting,vec3(1.12,1.02,.80));
+ // Water reflects the sky already. Keep some of its tint in shadow.
+ if(m==7.)lighting=mix(lighting,vec3(.78,.98,1.05)*light,.28*surfaceAO);
  col=col*lighting+emission;
  if(m==11.)col+=vec3(.20,.085,.38)*mineralGlow*(1.-.48*light);
  if(m==36.)col+=vec3(.035,.24,.13)*mineralGlow*(1.-.38*light);
  // Gentle highlight rolloff, keeping normal daylight and material detail.
  col=max(col,vec3(0.));
  col=col/(1.+max(col-vec3(.86),vec3(0.))*.55);
- float horizon=1.-clamp(abs(normalize(w-eye).y)*2.,0.,1.);
- col+=.018*horizon*vec3(.88,.72,.47)*light;
+ // Use radial distance so rotating the camera doesn't move the haze.
+ float radius=length(w-eye);
+ float horizon=1.-clamp(abs(w.y-eye.y)*2./max(radius,.01),0.,1.);
+ col+=.012*horizon*vec3(.88,.72,.47)*light;
  if(immersed>.5){
    if(m!=7.&&quality>0.&&light>.1&&waterDepth<8.&&deep<20.){
      float caustic=pow(abs(sin(w.x*2.4+w.z*1.8+time*.85)*sin(w.z*2.1-w.x*.9-time*.65)),6.);
@@ -441,8 +534,11 @@ const View = (() => {
    }
    col=mix(col,sky,.12+.17*smoothstep(0.,10.,waterDepth));
  }
- float fog=immersed>.5?smoothstep(1.5,mix(24.,13.,smoothstep(0.,12.,waterDepth)),deep):smoothstep(36.-mist*12.-weather.w*10.,133.-mist*22.-weather.w*40.,deep);
- gl_FragColor=vec4(mix(col,sky,fog*.94),alpha);}`;
+ float reach=fogRange*(1.-mist*.16-weather.w*.25);
+ float fog=immersed>.5?smoothstep(1.5,mix(24.,13.,smoothstep(0.,12.,waterDepth)),deep):
+   smoothstep(reach*.155,reach*1.09,radius);
+ vec3 haze=mix(sky,vec3(.56,.74,.90),.23*daylight*(1.-weather.y)*(1.-immersed));
+ gl_FragColor=vec4(mix(col,haze,fog*.94),alpha);}`;
   const skyV =
     'attribute vec2 point;varying vec2 uv;void main(){uv=point;gl_Position=vec4(point,.9999,1.);}';
   const skyF =
@@ -450,11 +546,11 @@ const View = (() => {
     common +
     `
  float noise2(vec2 p){return fract(sin(dot(p,vec2(11.27,71.81)))*4375.53);}
- void main(){vec3 d=normalize(F+R*uv.x/proj.x+U*uv.y/proj.y);vec3 c=mix(sky,mix(vec3(.024,.042,.112),vec3(.34,.64,.82),light),smoothstep(0.,.82,d.y));
+ void main(){vec3 d=normalize(F+R*uv.x/proj.x+U*uv.y/proj.y);vec3 c=mix(sky,mix(vec3(.024,.042,.112),vec3(.235,.545,.845),light),smoothstep(0.,.76,d.y));
  vec3 sun=solarDir;float sunD=length(d-sun);c+=vec3(.50,.32,.14)*exp(-sunD*9.)*light*(1.-weather.y*.85);
  if(max(abs(dot(d-sun,normalize(cross(sun,vec3(0.,1.,0.))))),abs(dot(d-sun,normalize(cross(sun,cross(sun,vec3(0.,1.,0.)))))))<.049&&dot(d,sun)>.96)c=mix(vec3(1.,.9,.64),c,weather.y);
  float twilight=(1.-smoothstep(.04,.42,abs(sun.y)))*exp(-abs(d.y)*5.);
- c+=vec3(.24,.085,.026)*twilight;
+ c+=vec3(.34,.112,.032)*twilight*(.64+.52*max(0.,dot(d,sun)));
  float moonDist=distance(d,-sun);
  if(sun.y<0.){
    c+=vec3(.05,.07,.12)*exp(-moonDist*15.);
@@ -471,7 +567,9 @@ const View = (() => {
    float n=sin(k.x*.46)+sin(k.y*.99)+sin(k.x*.81+k.y*.3);
    float clouds=smoothstep(1.48-weather.y*1.6,2.02-weather.y*1.4,n)*smoothstep(.055,.30,d.y);
    vec3 cloudColor=mix(mix(vec3(.105,.15,.24),vec3(.94,.91,.84),light),vec3(.27,.32,.40)*(.35+.65*light),weather.y);
-   c=mix(c,cloudColor,clouds*.72);
+   // Shade the stepped cloud base with the density we already computed.
+   cloudColor*=mix(vec3(.71,.80,.93),vec3(1.07,1.04,1.),smoothstep(1.36,2.43,n+weather.y));
+   c=mix(c,cloudColor,clouds*.81);
    if(quality>1.){
      float highCloud=sin(p.x*.23+p.y*.55)+sin(p.y*.61-p.x*.14);
      c=mix(c,cloudColor,smoothstep(1.62,1.96,highCloud)*smoothstep(.30,.70,d.y)*.20);
@@ -479,7 +577,7 @@ const View = (() => {
  }
  float az=atan(d.z,d.x);
  float ridge=.045+.022*sin(az*13.)+.018*sin(az*27.)+.009*sin(az*63.);
- if(d.y<ridge&&d.y>-.20)c=mix(c,vec3(.25,.35,.42)*(.4+.6*light),.34);
+ if(d.y<ridge)c=mix(c,vec3(.315,.46,.585)*(.4+.6*light),.30*smoothstep(-.48,-.07,d.y));
  if(beacon>.0 && d.y>.03){float band=exp(-abs(d.y-(.34+.12*sin(az*3.+time*.07)))*10.);c+=vec3(.085,.44,.34)*band*beacon;}
  c=mix(c,sky,weather.y*.36)+vec3(.20,.24,.31)*weather.z;
  gl_FragColor=vec4(immersed>.5?sky:c,1.);}`;
@@ -520,7 +618,7 @@ const View = (() => {
       'light',
       'sky',
       'quality',
-      'mist', 'immersed', 'waterDepth',
+      'mist', 'immersed', 'waterDepth', 'fogRange',
       'beacon',
       'lamps',
       'numLamps', 'solarDir', 'terrainLOD', 'weather',
@@ -663,7 +761,7 @@ const View = (() => {
       dusk = warm*warm;
     return {
       l,
-      c: underwater ? [.025+.03*l,.12+.27*l-.005*depth,.21+.29*l-.006*depth] : [.125+.55*l+dusk*.20,.18+.61*l-dusk*.035,.29+.55*l-dusk*.13],
+      c: underwater ? [.025+.03*l,.12+.27*l-.005*depth,.21+.29*l-.006*depth] : [.115+.56*l+dusk*.23,.165+.65*l-dusk*.055,.285+.63*l-dusk*.18],
     };
   }
   function chunkVisible(cx, cz, h, eye, r, u, f, px, py, base = 0) {
@@ -685,6 +783,8 @@ const View = (() => {
       this.canvas = canvas;
       this.gl = gl;
       this.p = makeProgram(gl, vs, fs);
+      this.materials = uploadMaterials(gl, this.p.prog);
+      this.textureBytes = this.materials.bytes;
       this.skyP = makeProgram(gl, skyV, skyF);
       this.line = makeProgram(gl, lineV, lineF);
       this.rainP = makeProgram(gl,lineV,rainF);
@@ -846,6 +946,7 @@ const View = (() => {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.DEPTH_TEST);
       use(this.p);
+      gl.uniform1f(this.p.u.fogRange, (g.radius || 3 + settings.quality) * Voxel.S);
       const lamps = g.lights();
       gl.uniform1f(this.p.u.numLamps, lamps.length);
       if (lamps.length) gl.uniform4fv(this.p.u.lamps,packLamps(lamps,animationTime,this.lampStaging));
@@ -1245,6 +1346,8 @@ const View = (() => {
       this.canvas = c;
       this.ctx = c.getContext('2d', { alpha: false });
       this.type = 'CPU';
+      this.detail = materials.detail;
+      this.textureBytes = this.detail.byteLength;
       this.calls = 1;
       this.tris = 0;
     }
@@ -1263,6 +1366,7 @@ const View = (() => {
         this.im = this.ctx.createImageData(W, H);
       }
       if (!this.im) this.im = this.ctx.createImageData(W, H);
+      if (this.depth?.length !== W * H) this.depth = new Float32Array(W * H);
       const pixels = this.im.data,
         { r, u, f, eye: o, third } = camera(g, settings, alpha),
         [ox, oy, oz] = o,
@@ -1270,7 +1374,7 @@ const View = (() => {
         { l, c: sky } = tint(g,underwater),
         h = Math.tan((settings.fov * Math.PI) / 360),
         ratio = W / H,
-        depth = new Float32Array(W * H);
+        depth = this.depth;
       const phase = settings.motion ? g.elapsed : 0;
       const beacon = g.lights(30).length > 0;
       const lamps = g.lights(), localLightCache=new Map();
@@ -1349,14 +1453,14 @@ const View = (() => {
             let fx = ox + dx * d,
               fy = oy + dy * d,
               fz = oz + dz * d,
-              noise = Voxel.hash(
-                Math.floor((ax === 0 ? fz : fx) * 8),
-                Math.floor((ax === 1 ? fz : fy) * 8),
-                hit,
-              );
-            lighting =
-              (ax === 1 ? 1.04 : ax === 0 ? 0.8 : 0.68) * (0.45 + 0.55 * l) * (0.91 + noise * 0.16);
-            if ((hit === 1 || hit === 17) && ax !== 1 && fy - Math.floor(fy) < 0.78) rgb = palette[2];
+              u = Math.floor((ax === 0 ? fz : fx) * pixelsPerBlock) & (detailSize-1),
+              v = Math.floor((ax === 1 ? fz : fy) * pixelsPerBlock) & (detailSize-1);
+            if ((hit === 1 || hit === 17) && (ax === 1 ? dy > 0 : fy - Math.floor(fy) < .74)) rgb = palette[2];
+            const code = rgb === palette[2] ? 2 : pattern[hit];
+            const texel = code & 4 ? u * detailSize + v : v * detailSize + u;
+            const grain = this.detail[texel * 4 + (code & 3)] / 255;
+            const contrast = code ? .46 : .16;
+            lighting = (ax === 1 ? 1.04 : ax === 0 ? 0.8 : 0.68) * (0.45 + 0.55 * l) * (1 + (grain - .5) * contrast);
             if (hit === 9 || hit === 10 || hit === 11 || hit === 34) {
               const u=(ax===0?fz:fx)*4, v=(ax===1?fz:fy)*4;
               const q=Math.max(Math.abs(u-Math.floor(u)-.5),Math.abs(v-Math.floor(v)-.5));
@@ -1522,5 +1626,5 @@ const View = (() => {
     c.style.imageRendering = 'pixelated';
     return new CPURender(c);
   }
-  return { create, basis, camera };
+  return { create, basis, camera, materials };
 })();

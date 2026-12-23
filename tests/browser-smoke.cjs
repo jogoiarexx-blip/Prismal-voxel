@@ -27,8 +27,21 @@ const server=http.createServer(async(req,res)=>{
         const canvas=document.createElement('canvas');
         canvas.style.cssText='position:fixed;width:320px;height:240px;top:0;left:0';
         document.body.append(canvas);
+        const ctx=canvas.getContext('webgl',{antialias:true,alpha:false,preserveDrawingBuffer:false});
+        if(!ctx)throw Error('WebGL unavailable');
+        const uploads=[];
+        const send=ctx.texImage2D.bind(ctx);
+        ctx.texImage2D=(...args)=>{uploads.push(args[8]);return send(...args);};
         const renderer=View.create(canvas);
         if(renderer.type!=='WebGL')throw Error('WebGL compilation/link failed');
+        const textures=renderer.materials;
+        if(uploads.length!==2||renderer.textureBytes!==22868||uploads[1]!==View.materials.detail)
+          throw Error('Unexpected material allocations');
+        for(const block of Voxel.blocks){
+          const bytes=uploads[0],offset=block.id*4;
+          const rgb=bytes[offset]*65536+bytes[offset+1]*256+bytes[offset+2];
+          if(rgb!==parseInt(block.hex,16))throw Error('Palette mismatch '+block.id);
+        }
         const settings={...Saves.settings(),quality:0,sectionMeshes:experimental,terrainLOD:experimental,mobLOD:experimental};
         const rec=Game.fresh('CI smoke','prisma-ci-smoke','creative','peaceful',5);
         const session=new Game.Session(rec,renderer,settings,()=>{},()=>{});
@@ -121,9 +134,26 @@ const server=http.createServer(async(req,res)=>{
             settings.quality=quality;renderer.draw(session,settings,1);
             if(renderer.gl.getError()!==renderer.gl.NO_ERROR||renderer.calls<3)throw Error('Architecture render failed');
           }
-          out.push({experimental,meshBytes:renderer.meshBytes,drawCalls:renderer.calls,water:true,lighting:{dark,warm,cool},rainDrops,architecture:true});
+          if(uploads.length!==2||renderer.materials!==textures||!ctx.isTexture(textures.colors)||
+              !ctx.isTexture(textures.detail))throw Error('Textures recreated on reset or quality change');
+          out.push({experimental,textureBytes:renderer.textureBytes,meshBytes:renderer.meshBytes,drawCalls:renderer.calls,water:true,lighting:{dark,warm,cool},rainDrops,architecture:true});
         }finally{session.stop();renderer.canvas.remove();}
       }
+      // Use a real Canvas2D context to verify the in-hand miniature. The
+      // same item must not repaint or allocate new detail data every frame.
+      const hand=document.createElement('canvas');
+      const held=new PrismaHeld.View(hand,Voxel,View.materials);
+      const player={inv:[{b:1},{b:8},{b:5}],selected:0};
+      const draw=held.ctx.drawImage.bind(held.ctx),tiles=[];
+      held.ctx.drawImage=(...args)=>{tiles.push(args[0]);draw(...args);};
+      const pixels=new Set();
+      for(player.selected=0;player.selected<3;player.selected++){
+        held.update(player,{},1/60,true);
+        held.update(player,{},1/60,true);
+        pixels.add(hand.toDataURL());
+      }
+      if(tiles.length!==9||new Set(tiles).size!==1||pixels.size!==3)
+        throw Error('In-hand texture reuse failed');
       return out;
     });
     assert.equal(results.length,2);assert.deepEqual(errors,[]);

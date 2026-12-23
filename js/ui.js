@@ -6,7 +6,7 @@
     game = $('#game'),
     overlay = $('#overlay'),
     dialog = $('#dialog');
-  const heldView = new PrismaHeld.View($('#held'), Voxel);
+  const heldView = new PrismaHeld.View($('#held'), Voxel, View.materials);
   let settings = Saves.settings(),
     g = null,
     renderer = null,
@@ -1191,7 +1191,7 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.35',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.36',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
@@ -1200,6 +1200,8 @@
       'Subchunks: ' + (g.sectionMeshes ? 'ativos (experimental)' : 'desativados') + ' · regiões sujas: ' + (g.sectionDirty?.size || 0),
       'Draw calls: ' + renderer.calls + ' · triângulos: ' + renderer.tris,
       'GPU terreno: ' + (Number.isFinite(renderer.meshBytes)?(renderer.meshBytes/1048576).toFixed(2)+' MiB':'-') + ' · uploads de malha: ' + (renderer.meshUploads ?? '-') + ' · MiB transferidos: ' + (Number.isFinite(renderer.meshUploadedBytes)?(renderer.meshUploadedBytes/1048576).toFixed(2):'-'),
+      'Texturas compartilhadas: ' + (View.materials.detail.byteLength / 1024) + ' KiB em memória' +
+        (renderer.gl ? ' · ' + (renderer.textureBytes / 1024).toFixed(1) + ' KiB no WebGL (paleta e mipmaps incluídos)' : ''),
       'LOD de animações distantes: ' + (settings.terrainLOD ? 'ativo' : 'desativado'),
       'Clima: ' + (settings.weatherEffects===false?'desativado':'ativo') + ' · gotas renderizadas: ' + (renderer.rainDrops ?? '-'),
       'Criaturas: ' + g.mobs.length + ' · desenhadas: ' + (renderer.mobsDrawn ?? '-') + ' · fora da câmera: ' + (renderer.mobsCulled ?? '-') + ' · LOD: ' + (renderer.mobsLOD ?? '-'),
@@ -1959,6 +1961,7 @@
         : g.hit
           ? name(g.hit.b)
           : '';
+    const touch = document.body.classList.contains('touchgame');
     const navTarget=Navigation.target(g);
     const nav=Navigation.guidance(g.p,navTarget);
     // Compass strip replaces the two floating arrows, but keeps their
@@ -1978,8 +1981,8 @@
         navArrivedKey=null;
       }
     } else {
-      navLabel.textContent=g.navMode==='off'?'Navegação desligada':'Escolher destino (H)';
-      navText.textContent='H: destinos · N: objetivo';
+      navLabel.textContent=g.navMode==='off'?'Navegação desligada':touch?'Escolher destino':'Escolher destino (H)';
+      navText.textContent=touch?'Toque para ver os destinos':'H: destinos · N: objetivo';
       navBtn.classList.remove('tracking','arrived');
       navBtn.setAttribute('aria-label','Abrir navegador de destinos (H)');
     }
@@ -1987,10 +1990,11 @@
     $('#breakbar span').style.width = Math.max(0, g.progress) * 100 + '%';
     const mineFeedback = $('#mineFeedback');
     const mineProgress = Math.min(100, Math.max(0, g.progress * 100));
-    mineFeedback.hidden = !document.body.classList.contains('touchgame') || !g.holding || mineProgress <= 0;
+    mineFeedback.hidden = !touch || !g.holding || mineProgress <= 0;
     mineFeedback.style.setProperty('--mine-progress', mineProgress + '%');
     let task = g.creative
-      ? 'Construa livremente: B = blocos · G = girar · F = voo ' + (g.fly ? 'ligado' : 'desligado')
+      ? touch ? 'Toque para colocar · Segure para quebrar'
+        : 'Construa livremente: B = blocos · G = girar · F = voo ' + (g.fly ? 'ligado' : 'desligado')
       : !g.goals.wood
         ? 'Recolha seu primeiro tronco'
         : !g.goals.craft8
@@ -2003,7 +2007,7 @@
                 ? 'Ilumine seu abrigo com uma tocha'
                 : 'Explore a Floresta de Névoa';
     if (g.swimming)
-      task = document.body.classList.contains('touchgame')
+      task = touch
         ? 'Segure Nadar e avance em direção à margem'
         : 'Segure Espaço e nade em direção à margem';
     if (g.bag && !g.swimming)
@@ -2018,7 +2022,7 @@
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.35 · ' +
+        'PRISMA 0.9.36 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +

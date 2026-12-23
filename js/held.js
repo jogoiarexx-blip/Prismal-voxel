@@ -25,21 +25,78 @@ const PrismaHeld = (() => {
     poly(c,p,shade(hex,1));
   }
   const rect=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
-  function miniature(c,id,voxel){
-    const parts=voxel.shapeParts?.(id)||[[0,0,0,1,1,1,id]];
+  // Repaint one small scratch tile only when a full block is equipped.
+  // Map it onto the existing three projected faces, never onto the HUD loop.
+  let tile;
+  function textureFace(c, points, id, side, voxel, materials) {
+    const { detail, detailSize, pixelsPerBlock: n, pattern } = materials;
+    if (!tile) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = n;
+      const ctx = canvas.getContext('2d');
+      tile = { canvas, ctx, image: ctx.createImageData(n, n) };
+    }
+    const pixels = tile.image.data;
+    const color = parseInt(voxel.blocks[id].hex, 16);
+    const turf = id === 1 || id === 17;
+    const earth = parseInt(voxel.blocks[2].hex, 16), stone = parseInt(voxel.blocks[3].hex, 16);
+    const log = id === 5 || id === 27 || id === 91;
+    const ore = id === 9 || id === 10 || id === 11 || id === 34;
+    const code = pattern[id];
+    const shade = [1.10, .75, .92][side];
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const u = x + side * n, v = n - 1 - y;
+      const i = (code & 4 ? u * detailSize + v : v * detailSize + u) * 4;
+      const soil = turf && side && y > 2 + (detail[(u >> 1) * 4] & 3);
+      let rgb = soil ? earth : color;
+      const grain = detail[i + (soil ? 2 : code & 3)] / 255;
+      let light = shade * (.66 + .68 * grain);
+      if (ore && detail[((v >> 2) * detailSize + (u >> 2)) * 4] < 158) rgb = stone;
+      if (log && !side) {
+        const center = (n - 1) / 2;
+        const ring = Math.max(Math.abs(x - center), Math.abs(y - center));
+        light = ring > center - 1 ? .74 : ring % 2 < 1 ? 1.31 : 1.13;
+      }
+      if ((code & 4) && (y === 5 || y === 10)) light *= .61;
+      if (id === 20 || id === 48 || id === 66) {
+        const rows = id === 66 ? 4 : 3, row = Math.floor(y * rows / n);
+        if ((y * rows) % n < rows || (x + (row % 2) * n / 4) % (n / 2) === 0) light *= .63;
+      }
+      if (id === 74 && !side && (x % (n / 2) === 0 || y % (n / 2) === 0)) light *= .64;
+      const j = (y * n + x) * 4;
+      pixels[j] = (rgb >> 16) * light;
+      pixels[j + 1] = ((rgb >> 8) & 255) * light;
+      pixels[j + 2] = (rgb & 255) * light;
+      pixels[j + 3] = 255;
+    }
+    tile.ctx.putImageData(tile.image, 0, 0);
+    const a = points[side ? 3 : 0], b = points[side ? 2 : 1], d = points[side ? 0 : 3];
+    c.save();
+    c.imageSmoothingEnabled = false;
+    c.transform(b[0]-a[0], b[1]-a[1], d[0]-a[0], d[1]-a[1], a[0], a[1]);
+    c.drawImage(tile.canvas, 0, 0, 1, 1);
+    c.restore();
+  }
+  function miniature(c,id,voxel,materials){
+    const shape=voxel.shapeParts?.(id);
+    const textured=!shape && materials?.pattern[id] && c.drawImage;
+    const parts=shape||[[0,0,0,1,1,1,id]];
     const faces=[];const size=57,ox=102,oy=150;
     const pr=([x,y,z])=>[ox+(x-z)*size*.84,oy+(x+z)*size*.36-y*size];
     for(const [x,y,z,w,h,d,mat=id] of parts){
       const X=x+w,Y=y+h,Z=z+d;
       const color=voxel.blocks[mat]?.hex||'a39172';
-      const face=(points,f,top=false)=>faces.push({points:points.map(pr),depth:points.reduce((a,p)=>a+p[0]+p[1]+p[2],0)/4,color:shade(top&&[1,17].includes(mat)?(mat===1?'85a94f':'608971'):[1,17].includes(mat)?'93663e':color,f)});
+      const face=(points,f,top=false)=>faces.push({side:faces.length,points:points.map(pr),depth:points.reduce((a,p)=>a+p[0]+p[1]+p[2],0)/4,color:shade(top&&[1,17].includes(mat)?(mat===1?'85a94f':'608971'):[1,17].includes(mat)?'93663e':color,f)});
       face([[x,Y,z],[X,Y,z],[X,Y,Z],[x,Y,Z]],1.12,true);
       face([[X,y,z],[X,y,Z],[X,Y,Z],[X,Y,z]],.76);
       face([[x,y,Z],[X,y,Z],[X,Y,Z],[x,Y,Z]],.92);
     }
-    faces.sort((a,b)=>a.depth-b.depth).forEach(f=>poly(c,f.points,f.color));
+    faces.sort((a,b)=>a.depth-b.depth).forEach(f=>{
+      poly(c,f.points,f.color);
+      if(textured)textureFace(c,f.points,id,f.side,voxel,materials);
+    });
   }
-  function paint(c,id,voxel){
+  function paint(c,id,voxel,materials){
     c.clearRect(0,0,W,H);
     const k=kind(id,voxel.blocks);
     // Sleeve, cuff and forearm are intentionally long enough to enter from the
@@ -47,7 +104,7 @@ const PrismaHeld = (() => {
     prism(c,[[122,165],[151,148],[241,226],[241,273],[194,273]],'294e48',9,-6);
     prism(c,[[119,165],[148,147],[168,170],[138,190]],'576b68',6,-4);
     prism(c,[[116,161],[138,145],[153,154],[143,179],[128,185]],'c89461',6,-4);
-    if(k==='block')miniature(c,id,voxel);
+    if(k==='block')miniature(c,id,voxel,materials);
     else if(k!=='empty'){
       c.save();c.translate(132,164);c.rotate(k==='sword'?-.47:k==='torch'?-.18:-.33);
       const metal=voxel.blocks[id]?.hex||'a39172';
@@ -97,14 +154,14 @@ const PrismaHeld = (() => {
     return {x:left?-x:x,y,angle:left?-angle:angle,flip:left?-1:1};
   }
   class View {
-    constructor(canvas,voxel){this.canvas=canvas;this.voxel=voxel;this.ctx=canvas.getContext('2d');this.item=-1;this.session=null;this.age=1;this.action='';this.phase=0;canvas.width=W;canvas.height=H;}
+    constructor(canvas,voxel,materials){this.materials=materials;this.canvas=canvas;this.voxel=voxel;this.ctx=canvas.getContext('2d');this.item=-1;this.session=null;this.age=1;this.action='';this.phase=0;canvas.width=W;canvas.height=H;}
     hide(){this.canvas.hidden=true;this.action='';this.age=1;this.phase=0;}
     pulse(action){this.action=action;this.age=0;}
     update(g,settings,dt,playing){
       if(!this.ctx||!g||!playing||g.paused||settings.thirdPerson){this.hide();return;}
       if(this.session!==g){this.session=g;this.item=-1;this.hide();}
       const item=g.inv[g.selected]?.b||0,k=kind(item,this.voxel.blocks);
-      if(item!==this.item){paint(this.ctx,item,this.voxel);this.item=item;}
+      if(item!==this.item){paint(this.ctx,item,this.voxel,this.materials);this.item=item;}
       this.canvas.hidden=false;
       const step=clamp(Number.isFinite(dt)?dt:0,0,.1);
       this.age+=step;
