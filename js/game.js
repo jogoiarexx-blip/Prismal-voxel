@@ -266,7 +266,7 @@ const Game = (() => {
           const k=key(x,z);
           if(this.edits[k]) edits[k]={...this.edits[k]};
         }
-        const job={cx,cz,rev:this.revs.get(best)||0,seed:this.seed,edits,
+        const job={cx,cz,rev:this.revs.get(best)||0,seed:this.seed,edits,meshFormat:this.renderer?.meshFormat,
           generator:this.generator,sites:this.sites,cacheLimit:this.chunkCacheLimit};
         if (this.sectionMeshes) {
           const mask=this.chunks.get(best)?.sectioned ? (this.sectionDirty.get(best)||Voxel.allSections) : Voxel.allSections;

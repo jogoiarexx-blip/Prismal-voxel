@@ -55,6 +55,9 @@ const server=http.createServer(async(req,res)=>{
           const error=renderer.gl.getError();
           if(error!==renderer.gl.NO_ERROR)throw Error('GL error '+error);
           if(!renderer.meshes.size||!renderer.meshBytes||renderer.calls<2)throw Error('No terrain rendered');
+          const indices=renderer.quadIndices;
+          if(!indices||!ctx.isBuffer(indices)||!renderer.indexBytes||renderer.indexBytes>16384*12)
+            throw Error('Worker did not deliver indexed terrain');
           // Render an isolated pond with shallow/deep columns and a bank.
           const cache=new Map();
           for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)cache.set(Voxel.key(x,z),{a:new Uint8Array(Voxel.H*256),top:75});
@@ -63,7 +66,7 @@ const server=http.createServer(async(req,res)=>{
             blocks[Voxel.idx(x,60,z)]=3;
             for(let y=61;y<= (x<4?61:67);y++)blocks[Voxel.idx(x,y,z)]=7;
           }
-          const pond=Voxel.makeJob({cx:0,cz:0,seed:1,edits:{},sites:[],generator:5,rev:1,
+          const pond=Voxel.makeJob({cx:0,cz:0,seed:1,edits:{},sites:[],generator:5,rev:1,meshFormat:renderer.meshFormat,
             ...(experimental?{sections:Array.from({length:Voxel.sectionCount},(_,i)=>i)}:{})},cache);
           renderer.reset();renderer.install('0,0',pond);
           session.chunks.set('0,0',{a:pond.a});
@@ -80,6 +83,7 @@ const server=http.createServer(async(req,res)=>{
           for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)roomCache.set(Voxel.key(x,z),{a:new Uint8Array(Voxel.H*256),top:75});
           const wall=roomCache.get('0,0').a;
           for(let x=5;x<=10;x++)for(let y=64;y<=70;y++)wall[Voxel.idx(x,y,5)]=3;
+          // Keep one legacy job to exercise the unindexed fallback as well.
           const room=Voxel.makeJob({cx:0,cz:0,seed:1,edits:{},sites:[],generator:5,rev:2,
             ...(experimental?{sections:Array.from({length:Voxel.sectionCount},(_,i)=>i)}:{})},roomCache);
           renderer.reset();renderer.install('0,0',room);session.chunks.set('0,0',{a:room.a});
@@ -100,6 +104,37 @@ const server=http.createServer(async(req,res)=>{
           lamp.block=30;const cool=sample();
           if(warm[0]<=dark[0]||cool[1]<=dark[1]||warm[0]<=cool[0]||cool[1]<=warm[1])
             throw Error('Unexpected lamp colors: '+JSON.stringify({dark,warm,cool}));
+          if(!experimental){
+            // Look at each face of a single stone block. The indexed path must
+            // match the two-sided reference and must not expose sky through it.
+            const isolated=new Map();
+            for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)
+              isolated.set(Voxel.key(x,z),{a:new Uint8Array(Voxel.H*256),top:72});
+            isolated.get('0,0').a[Voxel.idx(8,66,8)]=3;
+            const job={cx:0,cz:0,seed:1,edits:{},sites:[],generator:5,rev:1};
+            const raw=Voxel.makeJob(job,isolated);
+            const compact=Voxel.makeJob({...job,meshFormat:renderer.meshFormat},isolated);
+            const g={time:.5,elapsed:0,seed:1,p:{},mobs:[],drops:[],fragments:[],
+              preview:()=>null,get:()=>0,lights:()=>[],eye:()=>g.pos};
+            const color=()=>{
+              renderer.draw(g,{...settings,quality:0,weatherEffects:false},1);
+              const pixel=new Uint8Array(4);
+              ctx.readPixels(canvas.width>>1,canvas.height>>1,1,1,ctx.RGBA,ctx.UNSIGNED_BYTE,pixel);
+              if(ctx.getError()!==ctx.NO_ERROR)throw Error('Face rendering failed');
+              return pixel;
+            };
+            const half=Math.PI/2;
+            for(const [x,y,z,yaw,pitch] of [[0,0,2,0,0],[0,0,-2,Math.PI,0],
+              [2,0,0,-half,0],[-2,0,0,half,0],[0,2,0,0,-half],[0,-2,0,0,half]]){
+              g.pos=[8.5+x,66.5+y,8.5+z];g.p={yaw,pitch};
+              renderer.reset();const sky=color();
+              renderer.install('0,0',raw);const expected=color();
+              renderer.install('0,0',compact);const actual=color();
+              if(actual.every((v,i)=>v===sky[i])||actual.some((v,i)=>Math.abs(v-expected[i])>2))
+                throw Error('Missing or distorted face '+[x,y,z]);
+            }
+            renderer.reset();renderer.install('0,0',room);
+          }
           // Force a storm from the deterministic timeline, then verify the
           // real precipitation batch and the reduced-motion option.
           let stormIndex=0;
@@ -125,7 +160,7 @@ const server=http.createServer(async(req,res)=>{
           for(let x=4;x<=11;x++)for(let y=64;y<=67;y++)house[Voxel.idx(x,y,4)]=finishes[x-4];
           const furniture=[78,79,83,84,87,88,77,15];
           for(let i=0;i<furniture.length;i++)house[Voxel.idx(4+i,64,6)]=furniture[i];
-          const furnished=Voxel.makeJob({cx:0,cz:0,seed:1,edits:{},sites:[],generator:5,rev:3,
+          const furnished=Voxel.makeJob({cx:0,cz:0,seed:1,edits:{},sites:[],generator:5,rev:3,meshFormat:renderer.meshFormat,
             ...(experimental?{sections:Array.from({length:Voxel.sectionCount},(_,i)=>i)}:{})},houseCache);
           renderer.reset();renderer.install('0,0',furnished);session.chunks.set('0,0',{a:furnished.a});
           session.p.x=8;session.p.y=64;session.p.z=10;session.p.yaw=0;session.p.pitch=-.16;
@@ -134,6 +169,9 @@ const server=http.createServer(async(req,res)=>{
             settings.quality=quality;renderer.draw(session,settings,1);
             if(renderer.gl.getError()!==renderer.gl.NO_ERROR||renderer.calls<3)throw Error('Architecture render failed');
           }
+          if(indices!==renderer.quadIndices||!ctx.isBuffer(indices)||!ctx.getParameter(ctx.DEPTH_WRITEMASK)||
+             ctx.getParameter(ctx.DEPTH_FUNC)!==ctx.LESS||ctx.isEnabled(ctx.BLEND))
+            throw Error('Index reuse or depth state changed');
           if(uploads.length!==2||renderer.materials!==textures||!ctx.isTexture(textures.colors)||
               !ctx.isTexture(textures.detail))throw Error('Textures recreated on reset or quality change');
           out.push({experimental,textureBytes:renderer.textureBytes,meshBytes:renderer.meshBytes,drawCalls:renderer.calls,water:true,lighting:{dark,warm,cool},rainDrops,architecture:true});

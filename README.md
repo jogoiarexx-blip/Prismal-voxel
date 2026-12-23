@@ -1,3 +1,27 @@
+# Mundo Prisma v0.9.37 — Paisagens e malhas compactas
+
+- Duas camadas de montanhas no horizonte, nuvens com tons de amanhecer e entardecer e sombras de contato nos cantos do terreno. As sombras são calculadas na montagem da região, inclusive nas bordas com as vizinhas.
+- A grama se abre em direções diferentes. Samambaias, arbustos e flores ganharam novas silhuetas e cores com a mesma quantidade de triângulos. A vegetação reaproveita os canais da textura de 64 × 64 e a paleta da versão anterior.
+- Cada face usa quatro vértices de 16 bytes e uma lista de índices compartilhada por todo o terreno. As posições mantêm a precisão original. Lotes acima de 16.384 faces usam o formato anterior para evitar estouro dos índices de 16 bits no WebGL 1.
+- O WebGL prioriza superfícies opacas próximas e descarta o verso de blocos rígidos do terreno. O céu aproveita o teste de profundidade. A água e o vidro são desenhados em seguida, do fundo para a frente.
+- O modo CPU pede ao gerador só os blocos da região em uso, sem gerar malhas. O formato dos mundos salvos, os IDs e a geração dos blocos permanecem iguais.
+
+## Medições locais
+
+Nas 49 regiões do teste, os dados de terreno enviados ao WebGL caíram de **5.713.344 para 2.563.840 bytes** (−55,1%). O novo total inclui 2.539.264 bytes de vértices e 24.576 bytes de índices. As duas texturas continuaram com 22.868 bytes. Esses números medem os dados dos buffers e das texturas, sem a memória interna do driver.
+
+| Qualidade | Resolução interna | Mediana v0.9.36 | Mediana v0.9.37 |
+| --- | --- | ---: | ---: |
+| Baixa | 336 × 189 | 143,7 ms | 89,7 ms |
+| Média | 422 × 238 | 181,1 ms | 118,1 ms |
+| Alta | 480 × 270 | 215,1 ms | 138,4 ms |
+
+O teste usou Chromium 158 com SwiftShader, a semente `prisma-ci-smoke` e três câmeras fixas. Cada versão desenhou 18 quadros por qualidade após o aquecimento, alternando a ordem. As resoluções, os triângulos enviados e as chamadas de desenho coincidiram por vista. Os tempos incluem a leitura síncrona de um pixel e dependem da máquina usada para renderização por software. O desempenho em dispositivos físicos pode variar.
+
+Para repetir a comparação com Playwright e Chromium, rode `node tests/materials-benchmark.cjs ../anterior .` com a v0.9.36 em `../anterior`. Os testes `tests/compact-terrain.test.cjs` e `tests/browser-smoke.cjs` conferem os dados de cada canto, as edições nas bordas, a água, os lotes grandes e a visibilidade dos seis lados de um bloco.
+
+---
+
 # Mundo Prisma v0.9.36 — Materiais compartilhados
 
 - Grama com bordas irregulares, folhas e musgo em dois tons, veios de madeira, pedra e terra com relevo sugerido pela cor. A água ganhou reflexos nas cristas e a névoa acompanha a distância de visão.

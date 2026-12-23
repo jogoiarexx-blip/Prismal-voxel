@@ -1146,7 +1146,7 @@ const Voxel = (() => {
     (!specialShape(b) || b===53 || b===54) ? 2 : 1;
   const sectionCount = Math.ceil(H/16);
   const allSections = (1<<sectionCount)-1;
-  const waterBank = b => !!blocks[b]?.solid && !transparent(b) && !specialShape(b);
+  const opaqueCube = b => !!blocks[b]?.solid && !transparent(b) && !specialShape(b);
   // Surface metadata: 2 depth bits and four bank directions (+X,-X,+Z,-Z).
   // The high six bits of the greedy mask are unused by block ID and shade.
   function waterSurfaceCode(at,x,y,z) {
@@ -1157,14 +1157,14 @@ const Voxel = (() => {
     const dirs=[[1,0],[-1,0],[0,1],[0,-1]];
     for(let i=0;i<4;i++){
       const [dx,dz]=dirs[i], b=at(x+dx,y,z+dz);
-      if(waterBank(b) || (!b && waterBank(at(x+dx,y-1,z+dz))))bank|=1<<i;
+      if(opaqueCube(b) || (!b && opaqueCube(at(x+dx,y-1,z+dz))))bank|=1<<i;
     }
     return band|(bank<<2);
   }
   function meshEditMask(y, before, after) {
     // Changes to column height or roof can affect lighting far below the edit.
     if (before===undefined || heightClass(before)!==heightClass(after) ||
-        (before===7)!==(after===7) || waterBank(before)!==waterBank(after)) return allSections;
+        (before===7)!==(after===7) || opaqueCube(before)!==opaqueCube(after)) return allSections;
     let mask=0;
     for(let i=Math.max(0,y-1)>>4;i<=(Math.min(H-1,y+1)>>4);i++)mask|=1<<i;
     return mask;
@@ -1192,6 +1192,34 @@ const Voxel = (() => {
     }
     return raw;
   }
+  // Four corners per face. Keep exact float positions (including thin props),
+  // one byte each for material and face, and fixed-point ambient + water bits.
+  const triangleCorners = [0,1,2,0,2,3];
+  function meshData(vertices, format) {
+    const quads = vertices.length / 24;
+    // A WebGL 1 batch with uint16 indices can address at most 65536 vertices.
+    // Larger edited chunks and legacy callers keep the unindexed layout.
+    if (format !== 'quad16' || !quads || quads > 16384) {
+      const data = new Float32Array(quads * 36);
+      let dst = 0;
+      for (let base = 0; base < vertices.length; base += 24)
+        for (const corner of triangleCorners)
+          for (let j = 0; j < 6; j++) data[dst++] = vertices[base + corner * 6 + j];
+      return data;
+    }
+    const data = new Uint8Array(quads * 64);
+    const pos = new Float32Array(data.buffer), ao = new Uint16Array(data.buffer);
+    for (let i = 0, off = 0; i < vertices.length; i += 6, off += 16) {
+      const p = off >> 2;
+      pos[p] = vertices[i];
+      pos[p + 1] = vertices[i + 1];
+      pos[p + 2] = vertices[i + 2];
+      data[off + 12] = vertices[i + 3];
+      data[off + 13] = vertices[i + 4];
+      ao[(off + 14) >> 1] = Math.round(vertices[i + 5] * 1000);
+    }
+    return data;
+  }
   function makeJob(job, cache) {
     const { cx, cz, seed, edits } = job;
     const neighborhood = new Map();
@@ -1218,6 +1246,13 @@ const Voxel = (() => {
       cache.set(k, raw);
       const limit = Math.max(9, Math.min(175, Math.trunc(job.cacheLimit) || 175));
       while (cache.size > limit) cache.delete(cache.keys().next().value);
+      // The raycaster reads only the edited central volume. Return a private
+      // copy before preparing neighboring chunks or constructing any triangles.
+      if (job.meshFormat === 'voxels') {
+        const a = raw.a.slice();
+        for (const i in edits[k]) a[i] = edits[k][i];
+        return {cx,cz,rev:job.rev,a,solid:new Float32Array(0),alpha:new Float32Array(0)};
+      }
       terrainHeights(raw);
       let { a, top, ht, roof } = raw;
       const changes = edits[k];
@@ -1321,25 +1356,29 @@ const Voxel = (() => {
             origin[axis] = l + (f % 2 === 0 ? 1 : 0);
             origin[u] = i;
             origin[v] = j;
-            origin[1] += lo;
-            for (const [du, dv] of [
-              [0, 0],
-              [w, 0],
-              [w, h],
-              [0, 0],
-              [w, h],
-              [0, h],
-            ]) {
-              let t = origin.slice();
-              t[u] += du;
-              t[v] += dv;
+            const light = ambient((n >> 8)&3) + (n >> 10);
+            // Bake contact shading at exposed top corners, across chunk borders.
+            // Attenuate on long merged faces so a short wall won't darken a field.
+            const contact = f === 2 && buf === solid ? light / (1 + .42 * (Math.max(w,h) - 1)) : 0;
+            for (let corner = 0; corner < 4; corner++) {
+              const du = corner === 1 || corner === 2 ? w : 0, dv = corner >= 2 ? h : 0;
+              let shade = light;
+              if (contact) {
+                const x = i + (du ? w - 1 : 0), y = origin[1] + lo, z = j + (dv ? h - 1 : 0);
+                const dx = du ? 1 : -1, dz = dv ? 1 : -1;
+                const sideX = opaqueCube(at(x+dx,y,z)), sideZ = opaqueCube(at(x,y,z+dz));
+                const shadow = sideX && sideZ ? .26 : (sideX || sideZ ? .15 : 0) + (opaqueCube(at(x+dx,y,z+dz)) ? .075 : 0);
+                shade = Math.round((light - shadow * contact) * 1000) / 1000;
+              }
+              origin[u] = i + du;
+              origin[v] = j + dv;
               buf.push(
-                t[0] + ox,
-                t[1] - (b === 7 && f === 2 ? 0.1 : 0),
-                t[2] + oz,
+                origin[0] + ox,
+                origin[1] + lo - (b === 7 && f === 2 ? 0.1 : 0),
+                origin[2] + oz,
                 b,
                 f,
-                ambient((n >> 8)&3)+(n >> 10),
+                shade,
               );
             }
           }
@@ -1359,7 +1398,7 @@ const Voxel = (() => {
         const material = shape[6] ?? id;
         const out = transparent(material) ? alpha : solid;
         const shade=roofHeight(x,z)>y ? 2 : shadeLevel(x,y,z,f);
-        for (const [a,b] of [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]) {
+        for (const [a,b] of [[0,0],[1,0],[1,1],[0,1]]) {
           const q = [shape[0], shape[1], shape[2]];
           q[axis] = boundary;
           q[u] += a * dims[u];
@@ -1396,22 +1435,20 @@ const Voxel = (() => {
       }
     // Small crossed quads follow the edited surface without adding collision objects.
     function blade(x, y, z, angle, width, h, id, shade, taper=.65, lean=.06) {
-      const dx = Math.cos(angle) * width,
-        dz = Math.sin(angle) * width;
+      const cos = Math.cos(angle), sin = Math.sin(angle);
       for (const [u, v] of [
         [-1, 0],
         [1, 0],
         [1, 1],
-        [-1, 0],
-        [1, 1],
         [-1, 1],
       ])
         solid.push(
-          x + u * dx * (1 - taper * v) + v * lean,
+          x + u * cos * width * (1 - taper * v) - v * sin * lean,
           y + h * v,
-          z + u * dz * (1 - taper * v),
+          z + u * sin * width * (1 - taper * v) + v * cos * lean,
           id,
-          2,
+          // Plants use the face channel for the position across a blade.
+          u < 0 ? 0 : 4,
           shade,
         );
     }
@@ -1438,23 +1475,26 @@ const Voxel = (() => {
         const fern=!flower && !shrub && (forest || moss) && variation>.32;
         const h=moss?.16+variation*.27:forest?.28+variation*.35:.18+variation*.38;
         if(shrub){
-          blade(gx,y+1,gz,a,.19,h*.72,80,shade,.18,0);
-          blade(gx,y+1,gz,a+1.57,.19,h*.78,80,shade,.25,0);
-          blade(gx,y+1,gz,a+.78,.18,h*.85,80,shade,.42,0);
+          blade(gx,y+1,gz,a,.155,h*.72,80,shade,.22,.105);
+          blade(gx,y+1,gz,a+1.57,.16,h*.78,80,shade,.25,-.105);
+          blade(gx,y+1,gz,a+.78,.15,h*.95,80,shade,.48,0);
         }else if(fern){
           for(let i=0;i<3;i++)
-            blade(gx,y+1,gz,a+i*1.047,.17,h*(.74+i*.10),80,shade,.38,i===1?-.035:.035);
+            blade(gx,y+1,gz,a+i*2.094,.125,h*(.62+i*.14),80,shade,.62,.17);
+        }else if(flower){
+          // The stem and the two flared petals meet at the same point.
+          const id=forest||moss?82:81, petal=.067+variation*.023;
+          const fx=gx-Math.sin(a)*.036, fz=gz+Math.cos(a)*.036;
+          blade(gx,y+1,gz,a,.032,h,80,shade,.35,.036);
+          blade(gx,y+1,gz,a+1.57,.073,h*.61,80,shade,.79,.145);
+          blade(fx,y+1+h*.92,fz,a,petal,.125,id,shade,-.60,0);
+          blade(fx,y+1+h*.92,fz,a+1.57,petal,.115,id,shade,-.60,0);
         }else{
-          const width=flower?.055:forest?.14:moss?.075:.105;
-          blade(gx,y+1,gz,a,width,h,80,shade);
-          blade(gx,y+1,gz,a+1.57,width*.85,h*.78,80,shade);
-          if(flower){
-            const id=forest||moss?82:81;
-            const petal=.09+variation*.055;
-            blade(gx+.018,y+1+h*.73,gz,a,petal,.13,id,shade,.18,0);
-            blade(gx+.018,y+1+h*.73,gz,a+1.57,petal,.13,id,shade,.18,0);
-          }else if(variation>.78){
-            blade(gx,y+1,gz,a+.78,width*.70,h*.61,80,shade,.8,-.025);
+          const width=forest?.12:moss?.069:.093;
+          blade(gx,y+1,gz,a,width,h,80,shade,.82,.06+variation*.07);
+          blade(gx,y+1,gz,a+2.1,width*.87,h*.78,80,shade,.84,.145);
+          if(variation>.78){
+            blade(gx,y+1,gz,a+4.2,width*.70,h*.61,80,shade,.83,.155);
           }
         }
       }
@@ -1466,12 +1506,12 @@ const Voxel = (() => {
         if (!Number.isInteger(id) || id<0 || id>=Math.ceil(H/16)) continue;
         const s=[], a=[];
         meshRange(id*16,Math.min(end,(id+1)*16),s,a);
-        sections.push({id,solid:new Float32Array(s),alpha:new Float32Array(a)});
+        sections.push({id,solid:meshData(s,job.meshFormat),alpha:meshData(a,job.meshFormat)});
       }
       return {cx,cz,rev:job.rev,a:center.slice(),sections,solid:new Float32Array(0),alpha:new Float32Array(0)};
     }
     meshRange(0,end,solid,alpha);
-    return {cx,cz,rev:job.rev,a:center.slice(),solid:new Float32Array(solid),alpha:new Float32Array(alpha)};
+    return {cx,cz,rev:job.rev,a:center.slice(),solid:meshData(solid,job.meshFormat),alpha:meshData(alpha,job.meshFormat)};
   }
   function ray(get, o, d, max = 5, solidOnly = false) {
     let p = o.map(Math.floor),

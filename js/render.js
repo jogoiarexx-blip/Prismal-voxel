@@ -148,7 +148,16 @@ const View = (() => {
  float wind=terrainLOD>.5?1.-smoothstep(36.,60.,length(pos-eye)):1.;
  if(wind>0.)p.x+=(id>=80.?.045*smoothstep(0.,.18,fract(pos.y)):.018)*sin(time*(1.6+weather.x*.8)+p.z*.5+p.x*.37)*wind*(1.+weather.x*.45);
  }
- vec3 d=p-eye;float z=dot(d,F);gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.12,z);mat=id;side=face;amb=ao;deep=z;}`;
+ // Packed ambient ranges from 340 to 64000. Raw actors and legacy meshes use 0..64.
+ vec3 d=p-eye;
+ // All four corners of a rigid block share the same distance to its face
+ // plane. Reject backs before rasterization. Keep moving foliage and water
+ // two-sided, along with world props, actors and legacy geometry.
+ if(ao>64. && (id<=5.||id==17.||id==19.||id==32.||id==33.)){
+   float offset=face<2.?d.x:(face<4.?d.y:d.z);
+   if((mod(face,2.)<1.?offset:-offset)>.001){gl_Position=vec4(2.,2.,2.,1.);return;}
+ }
+ float z=dot(d,F);gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.12,z);mat=id;side=face;amb=ao>64.?ao*.001:ao;deep=z;}`;
   const fs =
     `precision highp float; varying vec3 w;varying float mat,side,amb,deep;` +
     common +
@@ -159,7 +168,7 @@ const View = (() => {
  uniform float fogRange;
  vec4 material(float id){return texture2D(colors,vec2((id+.5)/${paletteWidth}.,.5));}
  void main(){
- float m=floor(mat+.5),f=floor(side+.5);
+ float m=floor(mat+.5),f=(m>=80.&&m<=82.)?2.:floor(side+.5);
  vec2 uv=f<2.?w.zy:(f<4.?w.xz:w.xy);
  // Sample before branching. Texture derivatives remain valid for mip selection
  // across large greedy quads. Grain runs along boards and up tree trunks.
@@ -295,15 +304,18 @@ const View = (() => {
    }
    if(m==80.){
      float tip=smoothstep(.0,.44,floor(fract(w.y)*16.)/16.);
-     col=mix(vec3(.185,.35,.135),vec3(.565,.73,.245),tip);
-     col*=.80+.38*tex.g;pat*=.28;
+     col=mix(vec3(.13,.31,.105),vec3(.59,.765,.24),tip);
+     float rib=1.-step(.32,abs(side-2.));
+     col*=.73+.31*tex.g+.14*step(2.,side)+.20*rib*nearDetail;pat*=.28;
    }
    if(m==81.||m==82.){
      vec3 flowerBase=base;
      float variant=rnd(floor(w.xz));
-     if(m==81.)flowerBase=mix(flowerBase,variant>.5?vec3(.95,.52,.26):vec3(.98,.82,.53),.55);
-     else flowerBase=mix(flowerBase,variant>.5?vec3(.63,.56,.88):vec3(.60,.91,.79),.55);
-     col=flowerBase*(.80+.29*pix+.22*step(.30,fract(w.y)));
+     if(m==81.)flowerBase=mix(flowerBase,variant>.5?vec3(.98,.24,.17):vec3(1.,.79,.38),.82);
+     else flowerBase=mix(flowerBase,variant>.5?vec3(.65,.47,.95):vec3(.50,.94,.81),.76);
+     float edge=abs(side-2.);
+     col=mix(vec3(1.,.63,.12),flowerBase,step(.50,edge));
+     col*=.84+.29*pix+.19*step(1.48,edge);
      pat*=.24;
    }
  }else{
@@ -540,13 +552,15 @@ const View = (() => {
  vec3 haze=mix(sky,vec3(.56,.74,.90),.23*daylight*(1.-weather.y)*(1.-immersed));
  gl_FragColor=vec4(mix(col,haze,fog*.94),alpha);}`;
   const skyV =
-    'attribute vec2 point;varying vec2 uv;void main(){uv=point;gl_Position=vec4(point,.9999,1.);}';
+    'attribute vec2 point;varying vec2 uv;void main(){uv=point;gl_Position=vec4(point,1.,1.);}';
   const skyF =
     `precision highp float;varying vec2 uv;` +
     common +
     `
  float noise2(vec2 p){return fract(sin(dot(p,vec2(11.27,71.81)))*4375.53);}
- void main(){vec3 d=normalize(F+R*uv.x/proj.x+U*uv.y/proj.y);vec3 c=mix(sky,mix(vec3(.024,.042,.112),vec3(.235,.545,.845),light),smoothstep(0.,.76,d.y));
+ void main(){
+ if(immersed>.5){gl_FragColor=vec4(sky,1.);return;}
+ vec3 d=normalize(F+R*uv.x/proj.x+U*uv.y/proj.y);vec3 c=mix(sky,mix(vec3(.024,.042,.112),vec3(.235,.545,.845),light),smoothstep(0.,.76,d.y));
  vec3 sun=solarDir;float sunD=length(d-sun);c+=vec3(.50,.32,.14)*exp(-sunD*9.)*light*(1.-weather.y*.85);
  if(max(abs(dot(d-sun,normalize(cross(sun,vec3(0.,1.,0.))))),abs(dot(d-sun,normalize(cross(sun,cross(sun,vec3(0.,1.,0.)))))))<.049&&dot(d,sun)>.96)c=mix(vec3(1.,.9,.64),c,weather.y);
  float twilight=(1.-smoothstep(.04,.42,abs(sun.y)))*exp(-abs(d.y)*5.);
@@ -556,7 +570,7 @@ const View = (() => {
    c+=vec3(.05,.07,.12)*exp(-moonDist*15.);
    if(moonDist<.039){float crater=noise2(floor(d.xz*440.));c=mix(vec3(.65,.72,.84),vec3(.91,.94,1.),crater);}
  }
- if(d.y>.07){
+ if(light<.46&&d.y>.07){
    vec2 stars=floor(d.xz*360./(d.y+.4));
    float star=noise2(stars);
    if(star>.997)c+=vec3(.68,.79,1.)*smoothstep(.997,1.,star)*(1.-smoothstep(.04,.46,light))*(1.-weather.y);
@@ -569,18 +583,28 @@ const View = (() => {
    vec3 cloudColor=mix(mix(vec3(.105,.15,.24),vec3(.94,.91,.84),light),vec3(.27,.32,.40)*(.35+.65*light),weather.y);
    // Shade the stepped cloud base with the density we already computed.
    cloudColor*=mix(vec3(.71,.80,.93),vec3(1.07,1.04,1.),smoothstep(1.36,2.43,n+weather.y));
+   cloudColor+=vec3(.42,.17,.04)*twilight*(1.-weather.y);
    c=mix(c,cloudColor,clouds*.81);
    if(quality>1.){
      float highCloud=sin(p.x*.23+p.y*.55)+sin(p.y*.61-p.x*.14);
      c=mix(c,cloudColor,smoothstep(1.62,1.96,highCloud)*smoothstep(.30,.70,d.y)*.20);
    }
  }
- float az=atan(d.z,d.x);
- float ridge=.045+.022*sin(az*13.)+.018*sin(az*27.)+.009*sin(az*63.);
- if(d.y<ridge)c=mix(c,vec3(.315,.46,.585)*(.4+.6*light),.30*smoothstep(-.48,-.07,d.y));
- if(beacon>.0 && d.y>.03){float band=exp(-abs(d.y-(.34+.12*sin(az*3.+time*.07)))*10.);c+=vec3(.085,.44,.34)*band*beacon;}
+ // Two stepped skylines, fixed to the world. Only shade the horizon band.
+ if(d.y<.19 && d.y>-.34){
+   float az=floor(atan(d.z,d.x)*81.48733)*.012271846;
+   float slope=sin(az*7.+.5),crag=sin(az*19.),rock=sin(az*43.+.7);
+   float ridge=floor((.104+.041*slope+.026*crag+.012*rock)*96.)/96.;
+   float foothill=floor((.041-.018*slope+.017*crag-.008*rock)*96.)/96.;
+   float haze=smoothstep(-.34,.01,d.y)*(1.-weather.y*.55);
+   vec3 stone=mix(vec3(.045,.071,.15),vec3(.34,.51,.68),light);
+   stone+=vec3(.21,.12,.10)*twilight;
+   if(d.y<ridge)c=mix(c,stone,.34*haze);
+   if(d.y<foothill)c=mix(c,stone*vec3(.66,.82,.87),.30*haze);
+ }
+ if(beacon>.0 && d.y>.03){float band=exp(-abs(d.y-(.34+.12*sin(atan(d.z,d.x)*3.+time*.07)))*10.);c+=vec3(.085,.44,.34)*band*beacon;}
  c=mix(c,sky,weather.y*.36)+vec3(.20,.24,.31)*weather.z;
- gl_FragColor=vec4(immersed>.5?sky:c,1.);}`;
+ gl_FragColor=vec4(c,1.);}`;
   const lineV =
     'attribute vec3 pos;' +
     common +
@@ -791,6 +815,10 @@ const View = (() => {
       this.rainStaging = new Float32Array(120*6);
       this.rainRoofCache = new WeakMap();
       this.meshes = new Map();
+      this.meshFormat = 'quad16';
+      this.quadIndices = null;
+      this.indexBytes = 0;
+      this.visible = [];
       this.activeAttributes = new Set();
       this.meshBytes=0;
       this.meshUploads=0;
@@ -844,11 +872,35 @@ const View = (() => {
       this.meshUploadedBytes+=bytes;
       return buffer;
     }
+    // One growing index buffer per context, reused for every chunk and section.
+    ensureQuadIndices(count) {
+      if (this.indexBytes >= count * 12) return;
+      let capacity = 64;
+      while (capacity < count) capacity *= 2;
+      const data = new Uint16Array(capacity * 6), gl = this.gl;
+      for (let i = 0, v = 0; i < data.length; i += 6, v += 4) {
+        data[i] = data[i+3] = v;
+        data[i+1] = v + 1;
+        data[i+2] = data[i+4] = v + 2;
+        data[i+5] = v + 3;
+      }
+      if (!this.quadIndices) this.quadIndices = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.quadIndices);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      this.indexBytes = data.byteLength;
+      this.meshUploads++;
+      this.meshUploadedBytes += data.byteLength;
+    }
     meshPart(r,cx,cz,id,old) {
+      const indexedSolid = r.solid instanceof Uint8Array, indexedAlpha = r.alpha instanceof Uint8Array;
+      const solidQuads = indexedSolid ? r.solid.byteLength / 64 : 0;
+      const alphaQuads = indexedAlpha ? r.alpha.byteLength / 64 : 0;
+      if (solidQuads || alphaQuads) this.ensureQuadIndices(Math.max(solidQuads, alphaQuads));
       return {s:this.updateMeshBuffer(old?.s,old?.sb||0,r.solid),
         a:this.updateMeshBuffer(old?.a,old?.ab||0,r.alpha),
-        sb:r.solid.byteLength,ab:r.alpha.byteLength,ns:r.solid.length/6,
-        na:r.alpha.length/6,cx,cz,id};
+        sb:r.solid.byteLength,ab:r.alpha.byteLength,indexedSolid,indexedAlpha,
+        ns:indexedSolid ? solidQuads*6 : r.solid.length/6,
+        na:indexedAlpha ? alphaQuads*6 : r.alpha.length/6,cx,cz,id};
     }
     install(k,r) {
       if (Array.isArray(r.sections)) {
@@ -878,14 +930,14 @@ const View = (() => {
       this.rainRoofCache = new WeakMap();
       for (let k of this.meshes.keys()) this.remove(k);
     }
-    attr(loc, size, stride, off) {
+    attr(loc, size, stride, off, type = this.gl.FLOAT) {
       if (loc < 0) return;
       const g = this.gl;
       if(!this.activeAttributes.has(loc)) {
         g.enableVertexAttribArray(loc);
         this.activeAttributes.add(loc);
       }
-      g.vertexAttribPointer(loc, size, g.FLOAT, false, stride, off);
+      g.vertexAttribPointer(loc, size, type, false, stride, off);
     }
     clearAttributes() {
       if(!this.activeAttributes)return;
@@ -938,45 +990,59 @@ const View = (() => {
         gl.uniform1f(p.u.beacon, glow);
       }
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.BLEND);
-      use(this.skyP);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.bg);
-      this.attr(this.skyP.a.point, 2, 0, 0);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.enable(gl.DEPTH_TEST);
+      if (this.quadIndices) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.quadIndices);
       use(this.p);
       gl.uniform1f(this.p.u.fogRange, (g.radius || 3 + settings.quality) * Voxel.S);
       const lamps = g.lights();
       gl.uniform1f(this.p.u.numLamps, lamps.length);
       if (lamps.length) gl.uniform4fv(this.p.u.lamps,packLamps(lamps,animationTime,this.lampStaging));
-      function geom(b, n) {
+      function geom(b, n, indexed = false) {
         if (!n) return;
         gl.bindBuffer(gl.ARRAY_BUFFER, b);
-        self.attr(self.p.a.pos, 3, 24, 0);
-        self.attr(self.p.a.id, 1, 24, 12);
-        self.attr(self.p.a.face, 1, 24, 16);
-        self.attr(self.p.a.ao, 1, 24, 20);
-        gl.drawArrays(gl.TRIANGLES, 0, n);
+        const a = self.p.a;
+        if (indexed) {
+          self.attr(a.pos, 3, 16, 0);
+          self.attr(a.id, 1, 16, 12, gl.UNSIGNED_BYTE);
+          self.attr(a.face, 1, 16, 13, gl.UNSIGNED_BYTE);
+          self.attr(a.ao, 1, 16, 14, gl.UNSIGNED_SHORT);
+          gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, 0);
+        } else {
+          self.attr(a.pos, 3, 24, 0);
+          self.attr(a.id, 1, 24, 12);
+          self.attr(a.face, 1, 24, 16);
+          self.attr(a.ao, 1, 24, 20);
+          gl.drawArrays(gl.TRIANGLES, 0, n);
+        }
         self.calls++;
         self.tris += n / 3;
       }
-      let visible = [];
-      const transparentDistance=m=>(m.cx*16+8-eye[0])**2+(m.cz*16+8-eye[2])**2;
+      const visible = this.visible;
+      visible.length = 0;
+      let hasAlpha = false;
       this.calls = 1;
       this.tris = 1;
       for (const m of this.meshes.values()) {
         if (!chunkVisible(m.cx, m.cz, Voxel.H, eye, r, u, f, px, py)) continue;
+        const distance = (m.cx*16+8-eye[0])**2 + (m.cz*16+8-eye[2])**2;
         if (m.parts) {
           for (const part of m.parts.values()) {
             if (!chunkVisible(m.cx,m.cz,16,eye,r,u,f,px,py,part.id*16)) continue;
-            if(part.na)visible.push({mesh:part,distance:transparentDistance(part)});
-            geom(part.s,part.ns);
+            part.distance = distance;
+            visible.push(part);
           }
         } else {
-          if(m.na)visible.push({mesh:m,distance:transparentDistance(m)});
-          geom(m.s,m.ns);
+          m.distance = distance;
+          visible.push(m);
         }
+      }
+      // One ordering for both passes. Draw nearby opaque surfaces first.
+      visible.sort((a,b)=>b.distance-a.distance);
+      for (let i = visible.length - 1; i >= 0; i--) {
+        const m = visible[i];
+        if (m.na) hasAlpha = true;
+        geom(m.s,m.ns,m.indexedSolid);
       }
       const ent = this.entityVertices;
       ent.length = 0;
@@ -1260,15 +1326,24 @@ const View = (() => {
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.entityStaging.subarray(0, ent.length));
         geom(this.entities, ent.length / 6);
       }
-      // Opaque-only chunks do not participate in the transparency pass.
-      if(visible.length){
+      // Only uncovered pixels need sky shading. Preserve depth for water,
+      // glass, rain and the block outline drawn afterward.
+      gl.depthMask(false);
+      gl.depthFunc(gl.LEQUAL);
+      use(this.skyP);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bg);
+      this.attr(this.skyP.a.point, 2, 0, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.depthFunc(gl.LESS);
+      if(hasAlpha){
+        this.clearAttributes();
+        gl.useProgram(this.p.prog);
         gl.enable(gl.BLEND);
-        gl.depthMask(false);
-        visible.sort((a,b)=>b.distance-a.distance);
-        for(const {mesh:m} of visible)geom(m.a,m.na);
-        gl.depthMask(true);
+        for(const m of visible)if(m.na)geom(m.a,m.na,m.indexedAlpha);
         gl.disable(gl.BLEND);
       }
+      visible.length = 0;
+      gl.depthMask(true);
       // A single depth-tested line batch, only outdoors and when motion is enabled.
       this.rainDrops=0;
       if(!underwater&&settings.motion!==false&&weather[0]>.07){
@@ -1346,6 +1421,7 @@ const View = (() => {
       this.canvas = c;
       this.ctx = c.getContext('2d', { alpha: false });
       this.type = 'CPU';
+      this.meshFormat = 'voxels';
       this.detail = materials.detail;
       this.textureBytes = this.detail.byteLength;
       this.calls = 1;
@@ -1498,12 +1574,22 @@ const View = (() => {
             }
           } else {
             const length = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            const elevation = dy / length,
-              azimuth = Math.atan2(dz, dx);
+            const elevation = dy / length;
             lighting = 1 - Math.max(0, elevation) * 0.27;
-            const ridge = 0.055 + 0.03 * Math.sin(azimuth * 13) + 0.017 * Math.sin(azimuth * 31);
-            if (elevation < ridge) rgb = [sky[0] * 0.72, sky[1] * 0.8, sky[2] * 0.83];
-            else if (elevation > 0.04) {
+            let mountain = false;
+            if (!underwater && elevation < .19 && elevation > -.34) {
+              const az = Math.floor(Math.atan2(dz,dx)*81.48733)*.012271846;
+              const slope = Math.sin(az*7+.5), crag = Math.sin(az*19), rock = Math.sin(az*43+.7);
+              const ridge = Math.floor((.104+.041*slope+.026*crag+.012*rock)*96)/96;
+              const hill = Math.floor((.041-.018*slope+.017*crag-.008*rock)*96)/96;
+              const shade = (elevation < ridge ? .14 : 0) + (elevation < hill ? .15 : 0);
+              if (shade) {
+                mountain = true;
+                const fade = shade * Math.min(1,(elevation+.34)/.35);
+                rgb = [sky[0]*(1-fade), sky[1]*(1-.76*fade), sky[2]*(1-.58*fade)];
+              }
+            }
+            if (!mountain && elevation > 0.04 && !underwater) {
               const solar = (dx * sunX + dy * sunY + dz * sunZ) / length;
               if (solar > 0.998) rgb = [1, 0.92, 0.69];
               else if (solar < -0.999) rgb = [0.82, 0.88, 0.96];
@@ -1516,7 +1602,7 @@ const View = (() => {
               if (beacon) {
                 const ribbon = Math.max(
                   0,
-                  1 - Math.abs(elevation - 0.34 - 0.12 * Math.sin(azimuth * 3 + phase * 0.07)) * 8,
+                  1 - Math.abs(elevation - 0.34 - 0.12 * Math.sin(Math.atan2(dz,dx) * 3 + phase * 0.07)) * 8,
                 );
                 rgb = [rgb[0] + ribbon * 0.05, rgb[1] + ribbon * 0.36, rgb[2] + ribbon * 0.23];
               }

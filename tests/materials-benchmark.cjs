@@ -20,7 +20,7 @@ async function prepare(browser, directory) {
     const chunks = new Map(), cache = new Map(), seed = Voxel.seedHash('prisma-ci-smoke');
     for (let cz = -3; cz <= 3; cz++) for (let cx = -3; cx <= 3; cx++) {
       const key = Voxel.key(cx, cz);
-      const mesh = Voxel.makeJob({ cx, cz, seed, edits:{}, sites:[], generator:5, rev:1 }, cache);
+      const mesh = Voxel.makeJob({ cx, cz, seed, edits:{}, sites:[], generator:5, rev:1, meshFormat:renderer.meshFormat }, cache);
       chunks.set(key, { a:mesh.a });
       renderer.install(key, mesh);
     }
@@ -42,7 +42,10 @@ async function prepare(browser, directory) {
       if (gl.getError() !== gl.NO_ERROR) throw Error('WebGL draw failed');
       return { ms, geometry:[renderer.calls, renderer.tris, c.width, c.height] };
     });
-    return { chunks:chunks.size, meshBytes:renderer.meshBytes, textureBytes:renderer.textureBytes || 0 };
+    const indexBytes = renderer.indexBytes || 0;
+    return { chunks:chunks.size, meshBytes:renderer.meshBytes, indexBytes,
+      terrainBytes:renderer.meshBytes + indexBytes, uploadedBytes:renderer.meshUploadedBytes,
+      textureBytes:renderer.textureBytes || 0 };
   });
   return { page, directory, info };
 }
@@ -61,7 +64,8 @@ async function prepare(browser, directory) {
       const test = await prepare(browser, directory);
       cases.push(test);
       console.log(directory, test.info);
-      assert.equal(test.info.meshBytes, cases[0].info.meshBytes);
+      assert.ok(test.info.terrainBytes <= cases[0].info.terrainBytes, 'Larger terrain buffers');
+      if (cases[0].info.textureBytes) assert.equal(test.info.textureBytes, cases[0].info.textureBytes);
     }
     for (const quality of [0,1,2]) {
       let reference;

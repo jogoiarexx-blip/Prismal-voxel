@@ -1191,7 +1191,7 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.36',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.37',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
@@ -1199,7 +1199,7 @@
       'Resolução dinâmica: ' + Math.round((renderer.dynamicScale || 1) * 100) + '%',
       'Subchunks: ' + (g.sectionMeshes ? 'ativos (experimental)' : 'desativados') + ' · regiões sujas: ' + (g.sectionDirty?.size || 0),
       'Draw calls: ' + renderer.calls + ' · triângulos: ' + renderer.tris,
-      'GPU terreno: ' + (Number.isFinite(renderer.meshBytes)?(renderer.meshBytes/1048576).toFixed(2)+' MiB':'-') + ' · uploads de malha: ' + (renderer.meshUploads ?? '-') + ' · MiB transferidos: ' + (Number.isFinite(renderer.meshUploadedBytes)?(renderer.meshUploadedBytes/1048576).toFixed(2):'-'),
+      'GPU terreno: ' + (Number.isFinite(renderer.meshBytes)?((renderer.meshBytes+(renderer.indexBytes||0))/1048576).toFixed(2)+' MiB':'-') + ' · uploads de malha: ' + (renderer.meshUploads ?? '-') + ' · MiB transferidos: ' + (Number.isFinite(renderer.meshUploadedBytes)?(renderer.meshUploadedBytes/1048576).toFixed(2):'-'),
       'Texturas compartilhadas: ' + (View.materials.detail.byteLength / 1024) + ' KiB em memória' +
         (renderer.gl ? ' · ' + (renderer.textureBytes / 1024).toFixed(1) + ' KiB no WebGL (paleta e mipmaps incluídos)' : ''),
       'LOD de animações distantes: ' + (settings.terrainLOD ? 'ativo' : 'desativado'),
@@ -2022,7 +2022,7 @@
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.36 · ' +
+        'PRISMA 0.9.37 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +
