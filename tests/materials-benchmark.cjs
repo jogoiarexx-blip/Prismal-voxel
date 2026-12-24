@@ -1,10 +1,16 @@
 'use strict';
 // Optional: node tests/materials-benchmark.cjs ../previous .
+// Set WATER=1 for a river view, sunset at the surface and a submerged camera.
+// ROUNDS controls the number of three-view sweeps. Default is six per quality.
 // Each directory contains a checkout of the game. No test code ships in the app.
 // Synchronous pixel readback measures a fixed workload, not in-game FPS.
 const { chromium } = require('playwright');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+function median(values) {
+  const sorted = [...values].sort((a,b)=>a-b), i = Math.floor(sorted.length/2);
+  return sorted.length % 2 ? sorted[i] : (sorted[i-1]+sorted[i])/2;
+}
 
 async function prepare(browser, directory) {
   const page = await browser.newPage({ viewport: { width: 480, height: 270 } });
@@ -30,8 +36,9 @@ async function prepare(browser, directory) {
       get:(x,y,z) => chunks.get(Voxel.key(x >> 4, z >> 4))?.a[Voxel.idx(x & 15, y, z & 15)] || 0,
     };
     const pixel = new Uint8Array(4), settings = { ...Saves.settings(), weatherEffects:false };
-    const views = [[2.5,67.62,3.5,1.35,-.13,.43],[10.5,62.8,-.2,1.9,-.18,.55],[-1.2,67.62,1,-1.65,-.05,.35]];
-    window.drawViews = quality => views.map(([x,y,z,yaw,pitch,time]) => {
+    const terrain = [[2.5,67.62,3.5,1.35,-.13,.43],[10.5,62.8,-.2,1.9,-.18,.55],[-1.2,67.62,1,-1.65,-.05,.35]];
+    const river = [[17.5,63.7,-.5,-.66,-.30,.47],[8,61.35,-22,3.13,-.07,.75],[17,59.1,.5,-.65,.08,.48]];
+    window.drawViews = (quality,water) => (water?river:terrain).map(([x,y,z,yaw,pitch,time]) => {
       Object.assign(g.p, {x,y,z,yaw,pitch});
       g.time = time;
       settings.quality = quality;
@@ -58,7 +65,10 @@ async function prepare(browser, directory) {
     args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'],
   });
   try {
-    console.log('Chromium', browser.version(), 'SwiftShader');
+    const water = process.env.WATER==='1';
+    const rounds = Number(process.env.ROUNDS || 6);
+    assert.ok(Number.isInteger(rounds) && rounds>0);
+    console.log('Chromium', browser.version(), 'SwiftShader',water?'water':'terrain');
     const cases = [];
     for (const directory of directories) {
       const test = await prepare(browser, directory);
@@ -71,23 +81,33 @@ async function prepare(browser, directory) {
       let reference;
       for (const test of cases) {
         test.times = [];
-        const warmup = await test.page.evaluate(q => window.drawViews(q), quality);
-        reference ||= warmup.map(v => v.geometry);
-        assert.deepEqual(warmup.map(v => v.geometry), reference);
-      }
-      // Alternate the order to reduce the influence of changing host load.
-      for (let round = 0; round < 6; round++) {
-        for (const test of round % 2 ? cases.slice().reverse() : cases) {
-          const results = await test.page.evaluate(q => window.drawViews(q), quality);
-          assert.deepEqual(results.map(v => v.geometry), reference);
-          test.times.push(...results.map(v => v.ms));
+        test.sweeps = [];
+        const warmup = await test.page.evaluate(args => window.drawViews(...args), [quality,water]);
+        test.geometry = warmup.map(v => v.geometry);
+        reference ||= test.geometry;
+        for(const [i,[calls,tris,w,h]] of test.geometry.entries()){
+          const [maxCalls,maxTris,width,height] = reference[i];
+          assert.deepEqual([w,h],[width,height]);
+          assert.ok(calls>1 && calls<=maxCalls && tris>1 && tris<=maxTris, 'Unexpected draw volume');
         }
       }
-      console.log('Quality',quality,'[draws, triangles, width, height]',reference);
+      // Alternate the order to reduce the influence of changing host load.
+      for (let round = 0; round < rounds; round++) {
+        for (const test of round % 2 ? cases.slice().reverse() : cases) {
+          const results = await test.page.evaluate(args => window.drawViews(...args), [quality,water]);
+          assert.deepEqual(results.map(v => v.geometry), test.geometry);
+          test.times.push(...results.map(v => v.ms));
+          test.sweeps.push(results.reduce((total,v)=>total+v.ms,0));
+        }
+      }
+      console.log('Quality',quality,'[draws, triangles, width, height]');
       for (const test of cases) {
-        const times = test.times.sort((a,b) => a-b), mid = times.length / 2;
-        console.log(test.directory, {frames:times.length,
-          medianMs:+((times[mid-1]+times[mid])/2).toFixed(1),
+        const times = test.times;
+        // Compare adjacent sweeps so a load spike in one round has less
+        // influence than when comparing two separate long-running averages.
+        const ratios = test.sweeps.map((ms,i)=>ms/cases[0].sweeps[i]);
+        console.log(test.directory, {geometry:test.geometry,frames:times.length,
+          medianMs:+median(times).toFixed(1), pairedMedianRatio:+median(ratios).toFixed(3),
           meanMs:+(times.reduce((a,b)=>a+b,0)/times.length).toFixed(1)});
       }
     }

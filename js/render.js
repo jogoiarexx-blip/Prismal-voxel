@@ -14,8 +14,8 @@ const View = (() => {
   for (const id of [1, 6, 17, 18, 19, 80]) pattern[id] = 1;
   for (const id of [2, 3, 4, 9, 10, 11, 20, 32, 33, 34, 48, 54, 66, 69, 70, 71, 72, 74]) pattern[id] = 2;
   for (const id of [5, 27, 91]) pattern[id] = 3;
-  // Bit 2 transposes the grain on sawn timber.
-  for (const id of [8, 12, 49, 50, 51, 52, 53, 68, 83, 84]) pattern[id] = 3 | 4;
+  // Bit 2 transposes the grain for both sawn timber and flowing water.
+  for (const id of [7, 8, 12, 49, 50, 51, 52, 53, 68, 83, 84]) pattern[id] = 3 | 4;
   const materials = {
     detailSize, pixelsPerBlock, pattern,
     get detail() { return detailPixels || (detailPixels = makeDetail()); },
@@ -144,6 +144,9 @@ const View = (() => {
     `attribute vec3 pos;attribute float id,face,ao;varying vec3 w;varying float mat,side,amb,deep;` +
     common +
     `
+#ifdef TRANSLUCENT
+ varying vec2 shoreUV;
+#endif
  void main(){w=pos;vec3 p=pos;if((id==6.||id==18.||id>=80.&&id<=82.)&&quality>0.){
  float wind=terrainLOD>.5?1.-smoothstep(36.,60.,length(pos-eye)):1.;
  if(wind>0.)p.x+=(id>=80.?.045*smoothstep(0.,.18,fract(pos.y)):.018)*sin(time*(1.6+weather.x*.8)+p.z*.5+p.x*.37)*wind*(1.+weather.x*.45);
@@ -157,7 +160,17 @@ const View = (() => {
    float offset=face<2.?d.x:(face<4.?d.y:d.z);
    if((mod(face,2.)<1.?offset:-offset)>.001){gl_Position=vec4(2.,2.,2.,1.);return;}
  }
- float z=dot(d,F);gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.12,z);mat=id;side=face;amb=ao>64.?ao*.001:ao;deep=z;}`;
+ float z=dot(d,F);gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.12,z);
+ mat=id;side=face;amb=ao>64.?ao*.001:ao;deep=z;
+#ifdef TRANSLUCENT
+ shoreUV=vec2(-1.);
+ if(id==7.&&face>=8.){
+   float corner=floor(face*.125)-1.;
+   side=2.;
+   shoreUV=vec2((corner==1.||corner==2.)?1.:0.,step(1.5,corner));
+ }
+#endif
+ }`;
   const fs =
     `precision highp float; varying vec3 w;varying float mat,side,amb,deep;` +
     common +
@@ -165,6 +178,9 @@ const View = (() => {
  uniform vec4 lamps[8];uniform float numLamps;
  float rnd(vec2 p){vec3 a=fract(vec3(p.xyx)*.1031);a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
  uniform sampler2D colors,detail;
+#ifdef TRANSLUCENT
+ varying vec2 shoreUV;
+#endif
  uniform float fogRange;
  vec4 material(float id){return texture2D(colors,vec2((id+.5)/${paletteWidth}.,.5));}
  void main(){
@@ -174,7 +190,12 @@ const View = (() => {
  // across large greedy quads. Grain runs along boards and up tree trunks.
  vec4 swatch=material(m);
  bool boards=swatch.a>.5;
- vec4 tex=texture2D(detail,(boards?uv.yx:uv)*${pixelsPerBlock / detailSize});
+ vec2 sampleUV=boards?uv.yx:uv;
+#ifdef TRANSLUCENT
+ // Stretch the existing grain across the current. No additional texture lookup.
+ if(m==7.)sampleUV=uv.yx*vec2(.86,.49)+uv*vec2(.12,-.06)+vec2(.16,-.105)*time;
+#endif
+ vec4 tex=texture2D(detail,sampleUV*${pixelsPerBlock / detailSize});
  float pix=tex.r,large=tex.b,cell=rnd(floor(uv));
  vec3 normal=f==0.?vec3(1.,0.,0.):f==1.?vec3(-1.,0.,0.):f==2.?vec3(0.,1.,0.):f==3.?vec3(0.,-1.,0.):f==4.?vec3(0.,0.,1.):vec3(0.,0.,-1.);
  vec3 base=swatch.rgb,col=base;
@@ -182,6 +203,75 @@ const View = (() => {
  float alpha=1.,surfaceAO=amb,mineralGlow=0.;
  // Fine features blend into the material color on distant slopes.
  float nearDetail=1.-smoothstep(8.,32.,deep);
+#ifdef TRANSLUCENT
+   if(m==7.){
+     // Depth and the four bank flags are constant across each surface quad.
+     float code=f==2.?floor(amb-.1):0.;
+     surfaceAO=amb-code;
+     float banks=floor(code*.25);
+     float depthMix=f==2.?mod(code,4.)/3.:.65;
+     vec3 V=normalize(eye-w);
+     vec3 N=normal;
+     // Use the same grain and leaf channels for broken ripple highlights.
+     float detailFade=terrainLOD>.5?1.-smoothstep(18.,40.,deep):1.-smoothstep(26.,54.,deep);
+     float ripple=(tex.a-.5)*detailFade;
+     float wave=0.;
+     if(quality>0.&&f==2.&&detailFade>0.){
+       vec2 swell=sin(vec2(w.x*1.65+w.z*.74+time*1.24,w.z*2.58-w.x*.48-time*.96))*detailFade;
+       wave=swell.x+swell.y;
+       vec2 slope=swell*vec2(.057,.082)+vec2(ripple,(tex.g-.5)*detailFade)*.105;
+       slope*=1.+weather.x*.48;
+       N=normalize(vec3(slope.x,1.,slope.y));
+     }
+     float flecks=smoothstep(.62,.86,tex.a+.18*(tex.g-.5));
+     float crest=smoothstep(.78,1.78,wave+2.*ripple)*(.18+.82*flecks);
+     pat=0.;
+     if(immersed>.5 && f==2.){
+       // Looking out of the river, the ceiling is lit by the sky. Ignore
+       // the depth of the bed below the viewer to avoid rectangular patches.
+       float opening=smoothstep(.34,.83,-dot(N,V));
+       float transmitted=(.30+.70*light)*(1.-.45*weather.y)*surfaceAO;
+       col=mix(vec3(.045,.42,.50),vec3(.69,.95,.91),opening)*transmitted;
+       col+=vec3(.21,.42,.40)*transmitted*(crest+flecks*.23*detailFade);
+       alpha=.86-.41*opening;
+     }else{
+       float grazing=1.-clamp(abs(dot(N,V)),0.,1.);
+       float fres=grazing*grazing;
+       vec3 reflection=reflect(-V,N);
+       float facing=dot(reflection,solarDir);
+       float dusk=1.-smoothstep(.02,.43,abs(solarDir.y));
+       float clear=1.-weather.y*.84;
+       vec3 reflectedSky=mix(sky,mix(vec3(.037,.089,.20),vec3(.20,.52,.81),light),clamp(reflection.y,0.,1.));
+       reflectedSky+=vec3(.46,.15,.055)*dusk*clear*(.36+.64*smoothstep(.1,.98,facing));
+       vec3 shallow=mix(vec3(.037,.18,.24),vec3(.065,.655,.58),light);
+       vec3 deepWater=mix(vec3(.016,.065,.15),vec3(.013,.245,.43),light);
+       col=mix(mix(shallow,deepWater,depthMix),reflectedSky,.10+.79*fres);
+       if(quality>0.){
+         // The reflected direction gives both the warm sun and cool moon paths.
+         float glint=smoothstep(.947,.999,abs(facing));
+         vec3 glow=facing>0.?vec3(1.,.72,.33)*smoothstep(-.12,.16,solarDir.y):
+           vec3(.20,.34,.56)*(1.-light);
+         col+=glow*glint*glint*clear*(.33+.52*flecks+.25*tex.b);
+       }
+       col+=vec3(.28,.38,.36)*crest*(.20+.80*light);
+       float foam=0.;
+       if(f==2.&&banks>0.){
+         // Banked faces only merge parallel to their shore. A local edge
+         // coordinate cannot wrap onto the opposite bank at MSAA boundaries.
+         vec2 q=shoreUV.x<-.5?fract(w.xz):clamp(shoreUV,0.,1.);
+         vec4 flags=mod(floor(banks*vec4(1.,.5,.25,.125)),2.);
+         vec4 dist=mix(vec4(1.),vec4(1.-q.x,q.x,1.-q.y,q.y),flags);
+         float edge=min(min(dist.x,dist.y),min(dist.z,dist.w));
+         float width=.105+.11*tex.g+.038*wave;
+         float band=1.-smoothstep(width*.45,width+.03,edge);
+         float lace=1.-smoothstep(.012,.048,abs(edge-width-.06));
+         foam=(band*(.51+.44*pix)+lace*flecks*.55)*(.48+.52*detailFade);
+         col=mix(col,vec3(.83,.96,.89),foam*(.35+.65*light));
+       }
+       alpha=clamp(.43+.30*depthMix+.40*fres+.33*foam+.15*crest,.43,.98);
+     }
+   }
+#else
  // Keep outdoor pixels out of the prop and character branches.
  if(m<=7.||(m>=17.&&m<=19.)||m==27.||m==32.||m==33.||m==54.||m==91.||(m>=80.&&m<=82.)){
    if(m==1.||m==17.||m==2.){
@@ -258,50 +348,6 @@ const View = (() => {
      col=mix(vec3(.23,.24,.29),vec3(.47,.46,.49),large);
      col=mix(col,vec3(.52,.39,.30),smoothstep(.78,.96,cell)*.28);pat*=.64;
    }
-   if(m==7.){
-     // Existing AO float carries depth and four shoreline directions on water tops.
-     float code=f==2.?floor(amb-.1):0.;
-     surfaceAO=amb-code;
-     float depthBand=f==2.?mod(code,4.):2.;
-     float banks=floor(code/4.);
-     vec2 q=fract(w.xz);
-     float edge=1.;
-     if(mod(banks,2.)>=1.)edge=min(edge,1.-q.x);
-     if(mod(floor(banks/2.),2.)>=1.)edge=min(edge,q.x);
-     if(mod(floor(banks/4.),2.)>=1.)edge=min(edge,1.-q.y);
-     if(mod(floor(banks/8.),2.)>=1.)edge=min(edge,q.y);
-     vec3 V=normalize(eye-w);
-     vec3 N=vec3(0.,1.,0.);
-     float wave=0.;
-     float waveDetail=terrainLOD>.5?1.-smoothstep(36.,60.,length(eye-w)):1.;
-     if(quality>0.&&waveDetail>0.){
-       float a=w.x*1.8+w.z*.7+time*1.35;
-       float b=w.z*2.7-w.x*.42+time*1.1;
-       wave=(sin(a)+sin(b))*waveDetail;
-       N=normalize(vec3((.055*cos(a)-.023*cos(b))*waveDetail,1.,(.022*cos(a)+.075*cos(b))*waveDetail));
-     }
-     if(f!=2.)N=normal;
-     if(dot(N,V)<0.)N=-N;
-     float fres=pow(1.-clamp(dot(N,V),0.,1.),3.);
-     vec3 reflection=reflect(-V,N);
-     vec3 reflectedSky=mix(sky,mix(vec3(.028,.065,.15),vec3(.28,.56,.79),light),clamp(reflection.y,0.,1.));
-     float glint=quality>0.?pow(max(0.,dot(reflect(-solarDir,N),V)),32.)*max(0.,solarDir.y):0.;
-     float depthMix=depthBand/3.;
-     vec3 shallow=mix(vec3(.045,.18,.21),vec3(.065,.62,.535),light);
-     vec3 deepWater=mix(vec3(.018,.065,.12),vec3(.025,.265,.445),light);
-     col=mix(mix(shallow,deepWater,depthMix),reflectedSky,.10+fres*.74);
-     float foam=0.;
-     if(f==2.&&banks>0.){
-       float width=.06+.09*tex.g;
-       if(quality>0.)width+=.025*wave;
-       foam=(1.-smoothstep(width*.32,width+.035,edge))*(.54+.46*pix);
-     }
-     // Short broken highlights follow the same two waves as the reflections.
-     float crest=smoothstep(1.48,1.96,wave)*(.22+.78*tex.g);
-     col+=vec3(1.,.78,.42)*glint*.80+crest*vec3(.23,.31,.30)*light;
-     col=mix(col,vec3(.67,.82,.78),foam*(.35+.55*light));
-     pat*=.07;alpha=clamp(.38+.32*depthMix+.32*fres+.26*foam,.38,.97);
-   }
    if(m==80.){
      float tip=smoothstep(.0,.44,floor(fract(w.y)*16.)/16.);
      col=mix(vec3(.13,.31,.105),vec3(.59,.765,.24),tip);
@@ -359,19 +405,6 @@ const View = (() => {
    }
    if(m==14.&&f==4.&&fract(w.x)>.18&&fract(w.x)<.82&&fract(w.y)>.25&&fract(w.y)<.6)col*=.32;
    if(m==20.||m==26.){if(fract(uv.y*2.)<.08||fract(uv.x+floor(uv.y*2.)*.5)<.05)col*=.65;}
-   if(m==16.||m==56.){
-     // Same transparent material for windows, doors and standalone glass.
-     float border=min(min(fract(uv.x),1.-fract(uv.x)),min(fract(uv.y),1.-fract(uv.y)));
-     float grazing=1.-clamp(abs(dot(normalize(eye-w),normal)),0.,1.);
-     alpha=.20+.18*grazing;
-     col=mix(base,sky,.24+.25*grazing);
-     if(border<.045){alpha=max(alpha,.62);col*=1.10;}
-     if(quality>0.){
-       float streak=abs(fract(uv.x*.9+uv.y*.55)-.5);
-       col=mix(col,vec3(.86,.95,.96),.22*(1.-smoothstep(.02,.065,streak)));
-     }
-     pat*=.15;
-   }
    if(m==31.){vec2 tile=abs(fract(uv)-.5);float ring=abs(tile.x+tile.y-.29);col=mix(base,vec3(.84,.62,.29),1.-smoothstep(.022,.045,ring));}
    if(m==28.||m==29.||m==30.){
      vec2 t=abs(fract(uv)-.5);float diamond=t.x+t.y;
@@ -479,6 +512,20 @@ const View = (() => {
    }
  }
 
+#endif
+ if(m==16.||m==56.){
+   // Same transparent material for windows, doors and standalone glass.
+   float border=min(min(fract(uv.x),1.-fract(uv.x)),min(fract(uv.y),1.-fract(uv.y)));
+   float grazing=1.-clamp(abs(dot(normalize(eye-w),normal)),0.,1.);
+   alpha=.20+.18*grazing;
+   col=mix(base,sky,.24+.25*grazing);
+   if(border<.045){alpha=max(alpha,.62);col*=1.10;}
+   if(quality>0.){
+     float streak=abs(fract(uv.x*.9+uv.y*.55)-.5);
+     col=mix(col,vec3(.86,.95,.96),.22*(1.-smoothstep(.02,.065,streak)));
+   }
+   pat*=.15;
+ }
  col+=pat;
  // Broad skylight and warm directional sun; existing baked roof AO
  // suppresses direct sunlight in interiors without a shadow-map pass.
@@ -498,25 +545,32 @@ const View = (() => {
  lighting+=vec3(.025,.066,.12)*light*(1.-exposure)*surfaceAO;
  if(m==6.||m==18.||m==80.)lighting+=vec3(.29,.21,.05)*max(0.,-dot(normal,solarDir))*daylight*(1.-weather.y);
  // Accumulate colored point lights in the existing bounded eight-light loop.
- vec3 torch=vec3(0.);
- for(int i=0;i<8;i++){
-   if(float(i)<numLamps){
-     vec3 toLamp=lamps[i].xyz-w;
-     float d2=dot(toLamp,toLamp);
-     if(d2<64.){
-       float dist=sqrt(d2);
-       float falloff=max(0.,1.-dist/8.);
-       float facing=.35+.65*max(0.,dot(normal,toLamp/max(dist,.01)));
-       float kind=floor(lamps[i].w*.5);
-       float flicker=lamps[i].w-kind*2.;
-       vec3 lampColor=kind<.5?vec3(1.28,.83,.43):
-         kind<1.5?vec3(.42,1.08,1.04):
-         kind<2.5?vec3(1.15,.94,.63):vec3(1.32,.52,.19);
-       torch+=falloff*falloff*facing*flicker*lampColor;
+ if(numLamps>0.){
+   vec3 torch=vec3(0.);
+   for(int i=0;i<8;i++){
+     if(float(i)<numLamps){
+       vec3 toLamp=lamps[i].xyz-w;
+       float d2=dot(toLamp,toLamp);
+       if(d2<64.){
+         float dist=sqrt(d2);
+         float falloff=max(0.,1.-dist/8.);
+         float facing=.35+.65*max(0.,dot(normal,toLamp/max(dist,.01)));
+         float kind=floor(lamps[i].w*.5);
+         float flicker=lamps[i].w-kind*2.;
+         vec3 lampColor=kind<.5?vec3(1.28,.83,.43):
+           kind<1.5?vec3(.42,1.08,1.04):
+           kind<2.5?vec3(1.15,.94,.63):vec3(1.32,.52,.19);
+         torch+=falloff*falloff*facing*flicker*lampColor;
+       }
      }
    }
+   lighting+=min(torch,vec3(1.55,1.35,1.25));
  }
- lighting+=min(torch,vec3(1.55,1.35,1.25));
+#ifdef TRANSLUCENT
+ // The water color already includes the sky.
+ if(m==7.)lighting=mix(lighting,vec3(.85,1.,1.06),.55*surfaceAO);
+ col*=lighting;
+#else
  vec3 emission=vec3(0.);
  if(m==25.||m==13.||m==67.||m==136.||(m>=93.&&m<=96.)){
    lighting=max(lighting,vec3(1.05,.92,.66));
@@ -527,11 +581,10 @@ const View = (() => {
    emission=vec3(.018,.12,.095);
  }
  if(m==110.)lighting=max(lighting,vec3(1.12,1.02,.80));
- // Water reflects the sky already. Keep some of its tint in shadow.
- if(m==7.)lighting=mix(lighting,vec3(.78,.98,1.05)*light,.28*surfaceAO);
  col=col*lighting+emission;
  if(m==11.)col+=vec3(.20,.085,.38)*mineralGlow*(1.-.48*light);
  if(m==36.)col+=vec3(.035,.24,.13)*mineralGlow*(1.-.38*light);
+#endif
  // Gentle highlight rolloff, keeping normal daylight and material detail.
  col=max(col,vec3(0.));
  col=col/(1.+max(col-vec3(.86),vec3(0.))*.55);
@@ -541,10 +594,16 @@ const View = (() => {
  col+=.012*horizon*vec3(.88,.72,.47)*light;
  if(immersed>.5){
    if(m!=7.&&quality>0.&&light>.1&&waterDepth<8.&&deep<20.){
-     float caustic=pow(abs(sin(w.x*2.4+w.z*1.8+time*.85)*sin(w.z*2.1-w.x*.9-time*.65)),6.);
-     col+=vec3(.12,.23,.17)*caustic*light*surfaceAO*(1.-smoothstep(1.,8.,waterDepth))*(1.-smoothstep(8.,20.,deep));
+     vec2 ray=w.xz+w.y*vec2(.45,.28);
+     vec2 paths=sin(vec2(ray.x*3.8+ray.y*1.6+time*.84,ray.y*4.1-ray.x*1.3-time*.64));
+     float bend=quality>1.?sin(ray.x*1.7+ray.y*2.2+time*.55):0.;
+     float line=abs(.86*paths.x+.61*paths.y+.64*bend+(tex.b-.5)*.30);
+     float caustic=(1.-smoothstep(.018,.24,line))*(f==2.?1.:.34);
+     col+=vec3(.12,.24,.19)*caustic*light*surfaceAO*(1.-smoothstep(1.,8.,waterDepth))*(1.-smoothstep(8.,20.,deep));
    }
-   col=mix(col,sky,.12+.17*smoothstep(0.,10.,waterDepth));
+   float absorption=smoothstep(0.,9.,waterDepth+.32*deep);
+   col*=mix(vec3(.82,.97,1.),vec3(.26,.75,.92),absorption);
+   col=mix(col,sky,.15+.26*absorption);
  }
  float reach=fogRange*(1.-mist*.16-weather.w*.25);
  float fog=immersed>.5?smoothstep(1.5,mix(24.,13.,smoothstep(0.,12.,waterDepth)),deep):
@@ -788,12 +847,14 @@ const View = (() => {
       c: underwater ? [.025+.03*l,.12+.27*l-.005*depth,.21+.29*l-.006*depth] : [.115+.56*l+dusk*.23,.165+.65*l-dusk*.055,.285+.63*l-dusk*.18],
     };
   }
-  function chunkVisible(cx, cz, h, eye, r, u, f, px, py, base = 0) {
-    // Conservative bounds include decorative geometry near chunk edges.
-    const x = cx * 16 + 8 - eye[0], y = base + h * .5 - eye[1], z = cz * 16 + 8 - eye[2];
-    const ey = h * .5 + 2;
+  function chunkVisible(cx, cz, h, eye, r, u, f, px, py, base = 0, bounds = null) {
+    // Legacy workers and oversized batches still get conservative whole-chunk bounds.
+    const x = (bounds ? bounds[0] : cx*16+8) - eye[0];
+    const y = (bounds ? bounds[1] : base+h*.5) - eye[1];
+    const z = (bounds ? bounds[2] : cz*16+8) - eye[2];
+    const ex = bounds ? bounds[3] : 9, ey = bounds ? bounds[4] : h*.5+2, ez = bounds ? bounds[5] : 9;
     function outside(a, b, c) {
-      return a*x + b*y + c*z + 9*Math.abs(a) + ey*Math.abs(b) + 9*Math.abs(c) < -0.01;
+      return a*x + b*y + c*z + ex*Math.abs(a) + ey*Math.abs(b) + ez*Math.abs(c) < -0.01;
     }
     if (outside(f[0], f[1], f[2])) return false;
     for (const sign of [-1, 1]) {
@@ -807,6 +868,13 @@ const View = (() => {
       this.canvas = canvas;
       this.gl = gl;
       this.p = makeProgram(gl, vs, fs);
+      // Compile the existing transparency pass without the opaque material
+      // branches. Both programs sample the same two persistent texture units.
+      const translucent = '#define TRANSLUCENT\n';
+      this.alphaP = makeProgram(gl, translucent+vs, translucent+fs);
+      gl.useProgram(this.alphaP.prog);
+      gl.uniform1i(gl.getUniformLocation(this.alphaP.prog,'colors'),0);
+      gl.uniform1i(gl.getUniformLocation(this.alphaP.prog,'detail'),1);
       this.materials = uploadMaterials(gl, this.p.prog);
       this.textureBytes = this.materials.bytes;
       this.skyP = makeProgram(gl, skyV, skyF);
@@ -815,7 +883,7 @@ const View = (() => {
       this.rainStaging = new Float32Array(120*6);
       this.rainRoofCache = new WeakMap();
       this.meshes = new Map();
-      this.meshFormat = 'quad16';
+      this.meshFormat = 'quad16-shore';
       this.quadIndices = null;
       this.indexBytes = 0;
       this.visible = [];
@@ -899,6 +967,7 @@ const View = (() => {
       return {s:this.updateMeshBuffer(old?.s,old?.sb||0,r.solid),
         a:this.updateMeshBuffer(old?.a,old?.ab||0,r.alpha),
         sb:r.solid.byteLength,ab:r.alpha.byteLength,indexedSolid,indexedAlpha,
+        solidBounds:r.solidBounds,alphaBounds:r.alphaBounds,
         ns:indexedSolid ? solidQuads*6 : r.solid.length/6,
         na:indexedAlpha ? alphaQuads*6 : r.alpha.length/6,cx,cz,id};
     }
@@ -993,15 +1062,18 @@ const View = (() => {
       gl.disable(gl.BLEND);
       gl.enable(gl.DEPTH_TEST);
       if (this.quadIndices) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.quadIndices);
-      use(this.p);
-      gl.uniform1f(this.p.u.fogRange, (g.radius || 3 + settings.quality) * Voxel.S);
       const lamps = g.lights();
-      gl.uniform1f(this.p.u.numLamps, lamps.length);
-      if (lamps.length) gl.uniform4fv(this.p.u.lamps,packLamps(lamps,animationTime,this.lampStaging));
-      function geom(b, n, indexed = false) {
+      const packedLamps = lamps.length && packLamps(lamps,animationTime,this.lampStaging);
+      function useTerrain(p) {
+        use(p);
+        gl.uniform1f(p.u.fogRange, (g.radius || 3 + settings.quality) * Voxel.S);
+        gl.uniform1f(p.u.numLamps, lamps.length);
+        if (packedLamps) gl.uniform4fv(p.u.lamps,packedLamps);
+      }
+      useTerrain(this.p);
+      function geom(b, n, indexed = false, a = self.p.a) {
         if (!n) return;
         gl.bindBuffer(gl.ARRAY_BUFFER, b);
-        const a = self.p.a;
         if (indexed) {
           self.attr(a.pos, 3, 16, 0);
           self.attr(a.id, 1, 16, 12, gl.UNSIGNED_BYTE);
@@ -1023,26 +1095,29 @@ const View = (() => {
       let hasAlpha = false;
       this.calls = 1;
       this.tris = 1;
+      // Water and glass often occupy a small strip of the visible terrain.
+      // Test the two buffers separately without changing transparency order.
+      function collect(m, distance) {
+        const height = m.id == null ? Voxel.H : 16, base = (m.id || 0)*16;
+        m.drawSolid = m.ns > 0 && chunkVisible(m.cx,m.cz,height,eye,r,u,f,px,py,base,m.solidBounds);
+        m.drawAlpha = m.na > 0 && chunkVisible(m.cx,m.cz,height,eye,r,u,f,px,py,base,m.alphaBounds);
+        if (!m.drawSolid && !m.drawAlpha) return;
+        if (m.drawAlpha) hasAlpha = true;
+        m.distance = distance;
+        visible.push(m);
+      }
       for (const m of this.meshes.values()) {
-        if (!chunkVisible(m.cx, m.cz, Voxel.H, eye, r, u, f, px, py)) continue;
         const distance = (m.cx*16+8-eye[0])**2 + (m.cz*16+8-eye[2])**2;
         if (m.parts) {
-          for (const part of m.parts.values()) {
-            if (!chunkVisible(m.cx,m.cz,16,eye,r,u,f,px,py,part.id*16)) continue;
-            part.distance = distance;
-            visible.push(part);
-          }
-        } else {
-          m.distance = distance;
-          visible.push(m);
-        }
+          if (!chunkVisible(m.cx,m.cz,Voxel.H,eye,r,u,f,px,py)) continue;
+          for (const part of m.parts.values()) collect(part,distance);
+        } else collect(m,distance);
       }
       // One ordering for both passes. Draw nearby opaque surfaces first.
       visible.sort((a,b)=>b.distance-a.distance);
       for (let i = visible.length - 1; i >= 0; i--) {
         const m = visible[i];
-        if (m.na) hasAlpha = true;
-        geom(m.s,m.ns,m.indexedSolid);
+        if (m.drawSolid) geom(m.s,m.ns,m.indexedSolid);
       }
       const ent = this.entityVertices;
       ent.length = 0;
@@ -1336,10 +1411,9 @@ const View = (() => {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.depthFunc(gl.LESS);
       if(hasAlpha){
-        this.clearAttributes();
-        gl.useProgram(this.p.prog);
+        useTerrain(this.alphaP);
         gl.enable(gl.BLEND);
-        for(const m of visible)if(m.na)geom(m.a,m.na,m.indexedAlpha);
+        for(const m of visible)if(m.drawAlpha)geom(m.a,m.na,m.indexedAlpha,this.alphaP.a);
         gl.disable(gl.BLEND);
       }
       visible.length = 0;
@@ -1447,11 +1521,16 @@ const View = (() => {
         { r, u, f, eye: o, third } = camera(g, settings, alpha),
         [ox, oy, oz] = o,
         underwater = g.get(...o.map(Math.floor)) === 7,
-        { l, c: sky } = tint(g,underwater),
+        waterDepth = underwater ? cameraWaterDepth(g,o) : 0,
+        { l, c: sky } = tint(g,underwater,waterDepth),
         h = Math.tan((settings.fov * Math.PI) / 360),
         ratio = W / H,
         depth = this.depth;
       const phase = settings.motion ? g.elapsed : 0;
+      // Every ray starts in the camera's chunk. Resolve that map key once.
+      const homeX = Math.floor(ox)>>4, homeZ = Math.floor(oz)>>4;
+      const home = g.chunks.get(Voxel.key(homeX,homeZ))?.a;
+      const flow = Math.floor(phase*2.5), waterColor = [0,0,0];
       const beacon = g.lights(30).length > 0;
       const lamps = g.lights(), localLightCache=new Map();
       const lampLight=(x,y,z)=>{
@@ -1492,9 +1571,9 @@ const View = (() => {
             d = 0,
             ax = 1,
             hit = 0,
-            cx = 1e9,
-            cz = 1e9,
-            chunk = null;
+            cx = homeX,
+            cz = homeZ,
+            chunk = home;
           while (d < 65 && by >= 0 && by < Voxel.H) {
             if (bx >> 4 !== cx || bz >> 4 !== cz) {
               cx = bx >> 4;
@@ -1533,6 +1612,7 @@ const View = (() => {
               v = Math.floor((ax === 1 ? fz : fy) * pixelsPerBlock) & (detailSize-1);
             if ((hit === 1 || hit === 17) && (ax === 1 ? dy > 0 : fy - Math.floor(fy) < .74)) rgb = palette[2];
             const code = rgb === palette[2] ? 2 : pattern[hit];
+            if (hit===7) v = (v+flow) & (detailSize-1);
             const texel = code & 4 ? u * detailSize + v : v * detailSize + u;
             const grain = this.detail[texel * 4 + (code & 3)] / 255;
             const contrast = code ? .46 : .16;
@@ -1543,9 +1623,17 @@ const View = (() => {
               rgb=Voxel.hash(Math.floor(u),Math.floor(v),hit+981)>.59 && q<.36 ? palette[hit] : palette[3];
             }
             if (hit === 7) {
-              const ripple = Math.sin(fx * 1.8 + fz * 0.8 + phase * 1.3) + Math.sin(fz * 2.7 + phase);
-              const sheen = 0.47 * Math.max(0, 1 - Math.abs(dy)) + 0.09 * Math.max(0, ripple - 1);
-              rgb = [0.06 + sky[0] * sheen, 0.38 + sky[1] * sheen, 0.41 + sky[2] * sheen];
+              // Bounded probes in this column, no extra rays or per-pixel arrays.
+              const below=Voxel.idx(bx&15,by-1,bz&15);
+              const deep=chunk[below]!==7 ? 0 : chunk[below-256]!==7 ? .35 : chunk[below-512]!==7 ? .68 : 1;
+              const ripple=Math.sin(fx*1.8+fz*.8+phase*1.3);
+              const crest=Math.max(0,ripple+grain-1.45)*.47;
+              const sheen=.50*Math.max(0,1-Math.abs(dy))+crest;
+              waterColor[0]=.055+sky[0]*sheen;
+              waterColor[1]=.54-.26*deep+sky[1]*sheen;
+              waterColor[2]=.49-.055*deep+sky[2]*sheen;
+              rgb=waterColor;
+              lighting=(.42+.58*l)*(1+(grain-.5)*.18);
             } else if (hit >= 28 && hit <= 31) {
               const a = ax === 0 ? fz : fx,
                 b = ax === 1 ? fz : fy;
@@ -1608,7 +1696,7 @@ const View = (() => {
               }
             }
           }
-          const fog = underwater ? (hit ? .22+.78*Voxel.clip((d-2)/18,0,1) : 1) : hit ? Math.max(0, (d - 38) / 45) : 0;
+          const fog = underwater ? (hit ? .22+.78*Voxel.clip((d-2+.52*waterDepth)/18,0,1) : 1) : hit ? Math.max(0, (d - 38) / 45) : 0;
           let at = (y * W + x) * 4;
           for (let i = 0; i < 3; i++)
             pixels[at + i] = (rgb[i] * lighting * (1 - fog) + sky[i] * fog) * 255;

@@ -1195,11 +1195,12 @@ const Voxel = (() => {
   // Four corners per face. Keep exact float positions (including thin props),
   // one byte each for material and face, and fixed-point ambient + water bits.
   const triangleCorners = [0,1,2,0,2,3];
-  function meshData(vertices, format) {
+  function meshData(vertices, format, part, boundsKey) {
     const quads = vertices.length / 24;
     // A WebGL 1 batch with uint16 indices can address at most 65536 vertices.
     // Larger edited chunks and legacy callers keep the unindexed layout.
-    if (format !== 'quad16' || !quads || quads > 16384) {
+    const shore = format === 'quad16-shore';
+    if ((!shore && format !== 'quad16') || !quads || quads > 16384) {
       const data = new Float32Array(quads * 36);
       let dst = 0;
       for (let base = 0; base < vertices.length; base += 24)
@@ -1209,16 +1210,33 @@ const Voxel = (() => {
     }
     const data = new Uint8Array(quads * 64);
     const pos = new Float32Array(data.buffer), ao = new Uint16Array(data.buffer);
+    let x0=Infinity, y0=Infinity, z0=Infinity, x1=-Infinity, y1=-Infinity, z1=-Infinity;
     for (let i = 0, off = 0; i < vertices.length; i += 6, off += 16) {
       const p = off >> 2;
       pos[p] = vertices[i];
       pos[p + 1] = vertices[i + 1];
       pos[p + 2] = vertices[i + 2];
+      // Bound the float positions actually sent to the GPU, including props.
+      const x=pos[p], y=pos[p+1], z=pos[p+2];
+      x0=Math.min(x0,x); y0=Math.min(y0,y); z0=Math.min(z0,z);
+      x1=Math.max(x1,x); y1=Math.max(y1,y); z1=Math.max(z1,z);
       data[off + 12] = vertices[i + 3];
       data[off + 13] = vertices[i + 4];
+      // Reuse spare face bits for the four corners of banked water tops.
+      // The low three bits retain the face. Zero in the high bits means legacy.
+      if (shore && vertices[i+3]===7 && vertices[i+4]===2 && vertices[i+5]>4)
+        data[off + 13] |= (1 + ((off >> 4) & 3)) << 3;
       ao[(off + 14) >> 1] = Math.round(vertices[i + 5] * 1000);
     }
+    // Center and half-extents. Wind can shift leaves and grass by < 0.07 on X.
+    part[boundsKey] = [(x0+x1)*.5,(y0+y1)*.5,(z0+z1)*.5,
+      (x1-x0)*.5+.125,(y1-y0)*.5+.025,(z1-z0)*.5+.025];
     return data;
+  }
+  function packPart(part, solid, alpha, format) {
+    part.solid = meshData(solid,format,part,'solidBounds');
+    part.alpha = meshData(alpha,format,part,'alphaBounds');
+    return part;
   }
   function makeJob(job, cache) {
     const { cx, cz, seed, edits } = job;
@@ -1368,7 +1386,11 @@ const Voxel = (() => {
                 const dx = du ? 1 : -1, dz = dv ? 1 : -1;
                 const sideX = opaqueCube(at(x+dx,y,z)), sideZ = opaqueCube(at(x,y,z+dz));
                 const shadow = sideX && sideZ ? .26 : (sideX || sideZ ? .15 : 0) + (opaqueCube(at(x+dx,y,z+dz)) ? .075 : 0);
-                shade = Math.round((light - shadow * contact) * 1000) / 1000;
+                // Damp sand at the waterline. Only shade dry corners touching
+                // water, so the bottom of the river keeps its own lighting.
+                const wet = b===4 && !at(x,y,z) &&
+                  (at(x+dx,y-1,z)===7 || at(x,y-1,z+dz)===7);
+                shade = Math.round((light - (shadow + (wet ? .22 : 0)) * contact) * 1000) / 1000;
               }
               origin[u] = i + du;
               origin[v] = j + dv;
@@ -1506,12 +1528,12 @@ const Voxel = (() => {
         if (!Number.isInteger(id) || id<0 || id>=Math.ceil(H/16)) continue;
         const s=[], a=[];
         meshRange(id*16,Math.min(end,(id+1)*16),s,a);
-        sections.push({id,solid:meshData(s,job.meshFormat),alpha:meshData(a,job.meshFormat)});
+        sections.push(packPart({id},s,a,job.meshFormat));
       }
       return {cx,cz,rev:job.rev,a:center.slice(),sections,solid:new Float32Array(0),alpha:new Float32Array(0)};
     }
     meshRange(0,end,solid,alpha);
-    return {cx,cz,rev:job.rev,a:center.slice(),solid:meshData(solid,job.meshFormat),alpha:meshData(alpha,job.meshFormat)};
+    return packPart({cx,cz,rev:job.rev,a:center.slice()},solid,alpha,job.meshFormat);
   }
   function ray(get, o, d, max = 5, solidOnly = false) {
     let p = o.map(Math.floor),

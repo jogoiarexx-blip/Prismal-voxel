@@ -133,6 +133,33 @@ const server=http.createServer(async(req,res)=>{
               if(actual.every((v,i)=>v===sky[i])||actual.some((v,i)=>Math.abs(v-expected[i])>2))
                 throw Error('Missing or distorted face '+[x,y,z]);
             }
+            // The same chunk has stone ahead and water behind. Compare every
+            // pixel with the whole-chunk fallback in both directions.
+            const split=Voxel.makeJob({...job,meshFormat:renderer.meshFormat,
+              edits:{'0,0':{[Voxel.idx(8,66,14)]:7}}},isolated);
+            if(!split.solidBounds||!split.alphaBounds)throw Error('Missing per-buffer bounds');
+            const full={...split,solidBounds:null,alphaBounds:null};
+            g.pos=[8.5,67.6,11.5];
+            const pixels=(mesh,motion=false)=>{
+              renderer.install('0,0',mesh);
+              renderer.draw(g,{...settings,quality:1,motion,weatherEffects:false},1);
+              const data=new Uint8Array(canvas.width*canvas.height*4);
+              ctx.readPixels(0,0,canvas.width,canvas.height,ctx.RGBA,ctx.UNSIGNED_BYTE,data);
+              if(ctx.getError()!==ctx.NO_ERROR)throw Error('Frame readback failed');
+              return data;
+            };
+            for(const yaw of [0,Math.PI]){
+              g.p={yaw,pitch:-.34};
+              const expected=pixels(full);
+              if(renderer.calls!==3)throw Error('Missing uncropped reference draw');
+              const actual=pixels(split);
+              if(renderer.calls!==2||expected.some((v,i)=>v!==actual[i]))
+                throw Error('Culling lost pixels or retained a hidden draw');
+            }
+            const frozen=pixels(split);
+            g.elapsed=12;
+            if(pixels(split).some((v,i)=>v!==frozen[i]))throw Error('Reduced motion changed water');
+            if(pixels(split,true).every((v,i)=>v===frozen[i]))throw Error('Water did not animate');
             renderer.reset();renderer.install('0,0',room);
           }
           // Force a storm from the deterministic timeline, then verify the

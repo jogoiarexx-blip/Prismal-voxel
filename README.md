@@ -1,3 +1,33 @@
+# Mundo Prisma v0.9.38 — Rios e margens
+
+- As ondulações usam o mesmo padrão dos veios de madeira. Os reflexos acompanham a luz do céu, do sol e da lua. A areia escurece na beira do rio e a espuma acompanha as margens, inclusive entre regiões.
+- Ao mergulhar, a luz atravessa a superfície e desenha faixas suaves no leito. O fundo perde os tons quentes conforme aumenta a profundidade. O modo CPU também distingue águas rasas e profundas.
+- O renderizador WebGL agora usa programas separados para o terreno opaco e para a etapa de transparência. Os dois reaproveitam a paleta e a textura de 64 × 64. Não há novas imagens nem uma etapa extra de desenho.
+- O gerador calcula os limites dos objetos opacos e dos transparentes ao montar cada malha. O jogo pode pular a água ou o vidro que ficou fora da câmera, mesmo quando outra parte da região aparece na tela. Os dados salvos e as colisões continuam iguais.
+
+## Comparação local com a v0.9.37
+
+Nas 49 regiões da semente `prisma-ci-smoke`, os buffers de terreno e índices continuaram com 2.563.840 bytes e as duas texturas com 22.868 bytes. Os valores não incluem o programa de GPU adicional, os limites das malhas na CPU ou a memória interna do driver.
+
+| Soma das três vistas | Chamadas antes | Chamadas agora | Triângulos antes | Triângulos agora |
+| --- | ---: | ---: | ---: | ---: |
+| Terreno | 104 | 91 | 115.509 | 107.597 |
+| Rio, pôr do sol e mergulho | 115 | 104 | 150.013 | 138.435 |
+
+### Redução no tempo de desenho
+
+| Qualidade | Resolução interna | Terreno | Rio e mergulho |
+| --- | --- | ---: | ---: |
+| Baixa | 336 × 189 | 30,3% | 18,3% |
+| Média | 422 × 238 | 19,0% | 22,6% |
+| Alta | 480 × 270 | 20,9% | 16,7% |
+
+Teste por software em Chromium 131 com SwiftShader. Cada versão desenhou 30 quadros por qualidade e cenário após o aquecimento. Em cada uma das dez rodadas, o teste alternou a ordem das versões e comparou o tempo total de três vistas fixas, incluindo a leitura síncrona de um pixel. Os percentuais usam a mediana das razões entre tempos das rodadas pareadas. A carga da máquina variou. Os resultados em computadores e celulares físicos podem ser diferentes.
+
+Com Playwright e Chromium instalados, rode `ROUNDS=10 node tests/materials-benchmark.cjs ../anterior .` com a v0.9.37 em `../anterior`. Para a segunda série, rode `WATER=1 ROUNDS=10 node tests/materials-benchmark.cjs ../anterior .`. O teste de navegador também compara os pixels antes e depois de omitir as superfícies fora de vista e verifica a opção de reduzir movimento.
+
+---
+
 # Mundo Prisma v0.9.37 — Paisagens e malhas compactas
 
 - Duas camadas de montanhas no horizonte, nuvens com tons de amanhecer e entardecer e sombras de contato nos cantos do terreno. As sombras são calculadas na montagem da região, inclusive nas bordas com as vizinhas.
