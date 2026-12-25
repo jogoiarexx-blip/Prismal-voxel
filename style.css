@@ -2400,3 +2400,18 @@ body.touchgame #gamehud #quest {
   body.touchgame #biome {white-space: nowrap;overflow: hidden;text-overflow: ellipsis;}
   body.touchgame #clock {white-space: nowrap;padding-left: 0;border: 0;}
 }
+
+/* Keep the movement and altitude controls in separate thumb zones. */
+.move-modes { display:flex; gap:5px; }
+#touch .move-modes button { min-height:42px; padding:3px 7px; font-size:11px; }
+#touch button[hidden], #touch[data-riding="true"] :is([data-touch="crouch"],[data-touch="mine"],[data-touch="use"],[data-touch="build"],[data-touch="rotate"]) {display:none;}
+#touch[data-riding="true"] .touch-primary button {border-color:#8defda;background:#133837dc;}
+#touch[data-riding="true"] .touch-primary button.pressed {background:#237a71;}
+#touch[data-riding="true"] .touch-utilities {display:flex;}
+@media (max-width:360px) {
+  #touch .move-modes button {padding:2px 4px;font-size:10px;}
+  #touch .touch-primary {gap:4px;}
+  #touch .touch-primary button {width:49px;}
+  #touch .movecluster {left:5px;}
+  body.lefty #touch .movecluster {left:auto;right:5px;}
+}

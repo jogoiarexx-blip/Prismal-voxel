@@ -158,7 +158,7 @@ const PrismaHeld = (() => {
     hide(){this.canvas.hidden=true;this.action='';this.age=1;this.phase=0;}
     pulse(action){this.action=action;this.age=0;}
     update(g,settings,dt,playing){
-      if(!this.ctx||!g||!playing||g.paused||settings.thirdPerson){this.hide();return;}
+      if(!this.ctx||!g||!playing||g.paused||(g.p?.riding?!g.rideFirst:settings.thirdPerson)){this.hide();return;}
       if(this.session!==g){this.session=g;this.item=-1;this.hide();}
       const item=g.inv[g.selected]?.b||0,k=kind(item,this.voxel.blocks);
       if(item!==this.item){paint(this.ctx,item,this.voxel,this.materials);this.item=item;}

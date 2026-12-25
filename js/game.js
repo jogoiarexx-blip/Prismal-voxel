@@ -616,6 +616,29 @@ const Game = (() => {
         if (solid(this.get(x,h,z)) && !(forMob && (this.get(x,h,z)===55 || Voxel.farmGate(this.get(x,h,z)))) && this.get(x,h+1,z)!==7) return h+1;
       return null;
     }
+    toggleRide() {
+      const p=this.p;
+      if(p.riding){
+        const floor=this.landingY(p.x,p.z,p.y,p.y-.55,1.79);
+        if(!Number.isFinite(floor)){
+          this.notify('Desça até o chão para desmontar');
+          return false;
+        }
+        p.y=floor;
+        this.grounded=true;
+      }else{
+        if(this.bounds(p.x,p.y,p.z,2.28)||this.get(Math.floor(p.x),Math.floor(p.y+1.5),Math.floor(p.z))===7){
+          this.notify('Procure espaço livre na superfície');
+          return false;
+        }
+        this.grounded=false;
+      }
+      p.riding=!p.riding;
+      this.rideFirst=this.touchDown=this.touchCrouch=this.fly=false;
+      this.vy=0;
+      this.notify(p.riding?'Lúmen • Dragão do crepúsculo':'Você desmontou');
+      return true;
+    }
     physics(dt) {
       const xBefore=this.p.x, zBefore=this.p.z;
       const p = this.p,
@@ -626,25 +649,25 @@ const Game = (() => {
       if (keys.has('ArrowRight')) this.look(dt * 560, 0);
       if (keys.has('ArrowUp')) this.look(0, -dt * 420);
       if (keys.has('ArrowDown')) this.look(0, dt * 420);
-      this.crouch =
+      this.crouch = !p.riding && (
         keys.has('ShiftLeft') ||
         keys.has('ShiftRight') ||
         this.touchCrouch ||
-        (this.crouch && this.bounds(p.x, p.y, p.z, 1.79));
-      const body = this.crouch ? 1.37 : 1.79;
-      const targetHeight = this.crouch ? 1.22 : 1.62;
+        (this.crouch && this.bounds(p.x, p.y, p.z, 1.79)));
+      const body = p.riding ? 2.28 : this.crouch ? 1.37 : 1.79;
+      const targetHeight = p.riding ? 2.06 : this.crouch ? 1.22 : 1.62;
       this.eyeHeight += (targetHeight - this.eyeHeight) * (1 - Math.exp(-dt * 16));
       if (this.crouch && this.bounds(p.x, p.y, p.z, this.eyeHeight + 0.1)) this.eyeHeight = targetHeight;
       const px = Math.floor(p.x),
         pz = Math.floor(p.z);
       this.submerged = this.get(...this.eye().map(Math.floor)) === 7;
       const wet = this.submerged || this.get(px, Math.floor(p.y + 0.2), pz) === 7;
-      this.swimming = wet && !this.fly;
+      this.swimming = wet && !p.riding && !this.fly;
       const nearSurface = wet && this.get(px, Math.floor(p.y + 1.1), pz) !== 7;
       let sprint = keys.has('ControlLeft') || keys.has('ControlRight') || this.touchSprint;
       let speed =
-        ((this.fly ? 7 : wet ? 2.9 : this.crouch ? 2 : sprint ? 6 : 4.3) * dt) /
-        (Math.hypot(forward, side) || 1);
+        ((p.riding ? (sprint ? 10 : 7) : this.fly ? 7 : wet ? 2.9 : this.crouch ? 2 : sprint ? 6 : 4.3) * dt) /
+        Math.max(1,Math.hypot(forward, side));
       const dx = (forward * Math.sin(p.yaw) + side * Math.cos(p.yaw)) * speed,
         dz = (-forward * Math.cos(p.yaw) + side * Math.sin(p.yaw)) * speed;
       let atBank = false;
@@ -661,7 +684,7 @@ const Game = (() => {
         else {
           if (nearSurface) atBank = true;
           // Half slabs and the lower half of stairs can be stepped over smoothly.
-          if (this.grounded && !this.crouch && !wet && !this.fly &&
+          if (this.grounded && !p.riding && !this.crouch && !wet && !this.fly &&
               !this.bounds(x, p.y + .51, z, body)) {
             const floor = this.landingY(x, z, p.y + .51, p.y, body);
             if (floor > p.y && floor <= p.y + .51) {
@@ -674,13 +697,17 @@ const Game = (() => {
       }
       // Autojump is a mobile-only accessibility feature: climb a one-block ledge,
       // never jump against a wall taller than one block or while crouching.
-      if (this.touchAutoJump && blocked && this.grounded && !wet && !this.fly &&
+      if (this.touchAutoJump && !p.riding && blocked && this.grounded && !wet && !this.fly &&
           !this.crouch && !this.autoJumpCool && (forward || side)) {
         this.vy = 7.15;
         this.grounded = false;
         this.autoJumpCool = 0.46;
       }
-      if (this.fly) {
+      if (p.riding) {
+        const down=this.touchDown||keys.has('ShiftLeft')||keys.has('ShiftRight');
+        this.vy=5*(Number(keys.has('Space'))-Number(down));
+        if(this.vy>0 && p.y+this.vy*dt>Voxel.H-3)this.vy=0;
+      } else if (this.fly) {
         this.vy = keys.has('Space') ? 6 : keys.has('ShiftLeft') || keys.has('ShiftRight') ? -6 : 0;
       } else if (wet) {
         this.vy = Math.max(-2.5, this.vy - 5.5 * dt);
@@ -704,7 +731,7 @@ const Game = (() => {
         this.vy = 0;
       }
       if (p.y < 0.2) this.respawn();
-      if ((forward || side) && (this.grounded || this.swimming)) {
+      if (!p.riding && (forward || side) && (this.grounded || this.swimming)) {
         this.stepTick -= dt;
         if (this.stepTick <= 0) {
           Sound.play(this.swimming ? 'swim' : 'step', this.settings);
@@ -1434,7 +1461,7 @@ const Game = (() => {
       const otherFree = !isBed || (h.normal[1]===1 && this.get(...partnerPos,true)===0 &&
         blocks[this.get(x,y-1,z,true)]?.solid &&
         blocks[this.get(partnerPos[0],y-1,partnerPos[2],true)]?.solid);
-      const occupiedAt = (block,xx,yy,zz) => Voxel.intersects(block,xx,yy,zz,p.x-.28,p.y,p.z-.28,p.x+.28,p.y+1.8,p.z+.28) ||
+      const occupiedAt = (block,xx,yy,zz) => Voxel.intersects(block,xx,yy,zz,p.x-.28,p.y,p.z-.28,p.x+.28,p.y+(p.riding?2.28:1.8),p.z+.28) ||
         this.mobs.some(m=>Math.abs(m.x-xx-.5)<.85&&Math.abs(m.z-zz-.5)<.85&&Math.abs(m.y-yy)<2);
       const occupied = occupiedAt(b,x,y,z) ||
         (isDoor && occupiedAt(b+40,x,y+1,z)) ||
@@ -1988,6 +2015,7 @@ const Game = (() => {
       if (this.p.life === 0) this.respawn(why);
     }
     respawn(why) {
+      this.p.riding=this.rideFirst=this.touchDown=false;
       let p = this.p;
       if (!this.creative && this.meta.difficulty !== 'peaceful') {
         if (this.bag)

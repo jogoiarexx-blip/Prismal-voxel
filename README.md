@@ -1,3 +1,10 @@
+# Mundo Prisma v0.9.41 — Lúmen, dragão do crepúsculo
+
+- Em espaço aberto, toque em Montar ou pressione X. Lúmen está disponível desde o início no Criativo e na Sobrevivência. A câmera acompanha o voo e volta à preferência anterior ao desmontar.
+- No celular, use o joystick para se mover e deslize sobre o cenário para virar. Segure Subir ou Descer para mudar de altitude. Solte para pairar. Correr acelera o voo. Pouse e toque em Desmontar.
+- No teclado, use WASD, Espaço para subir, Shift para descer, Ctrl para acelerar, V para alternar a câmera e X para desmontar no chão.
+- O joystick agora dosa a velocidade. O modelo usa a paleta e o desenho em lote dos personagens. O modo CPU exibe uma versão simplificada. A montaria é local, sem representação do dragão do outro jogador no multijogador.
+
 # Mundo Prisma v0.9.40 — Bosques e campos
 
 - No WebGL médio e alto, a grama e as plantas alternam entre verdes frios e tons dourados. O musgo e as copas ganham variações de cor que atravessam as bordas das regiões.

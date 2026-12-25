@@ -101,16 +101,18 @@ const View = (() => {
       d = Math.cos(p.pitch);
     return { r: [c, 0, s], u: [-s * t, d, c * t], f: [s * d, t, -c * d] };
   };
-  function camera(g, settings, alpha = 1) {
+  function camera(g, settings, alpha = 1, aspect = 1) {
     const axes = basis(g.p),
       now = g.eye(),
       prev = g.previousEye || now;
     const eye = now.map((v, i) => prev[i] + (v - prev[i]) * alpha);
-    if (!settings.thirdPerson) return { ...axes, eye, third: false };
+    if (g.p.riding ? g.rideFirst : !settings.thirdPerson) return { ...axes, eye, third: false };
     // Sweep the near plane as well as its center. A ray through the center
     // alone lets the corners of the camera slip inside a wall.
+    const chase=6.35*Math.min(1.65,Math.max(1,.76/aspect));
     const offset = axes.f.map(
-      (n, i) => -(settings.recuo || 3.7) * n + 0.82 * axes.r[i] + 0.5 * axes.u[i],
+      (n, i) => g.p.riding ? -chase*n+1.35*axes.u[i]+Math.min(1,aspect)*axes.r[i] :
+        -(settings.recuo || 3.7) * n + 0.82 * axes.r[i] + 0.5 * axes.u[i],
     );
     const max = Math.hypot(...offset),
       dir = offset.map((v) => v / max);
@@ -130,9 +132,9 @@ const View = (() => {
       const hit = Voxel.ray(read, start, dir, max, true);
       if (hit) reach = Math.min(reach, Math.max(0, hit.dist - 0.22));
     }
-    if (reach < 0.75) return { ...axes, eye, third: false };
+    if (reach < (g.p.riding ? 2.6 : .75)) return { ...axes, eye, third: false };
     const pos = eye.map((n, i) => n + dir[i] * reach);
-    const distance = Math.max(0.25, g.hit?.dist ?? 6);
+    const distance = g.p.riding ? 6 : Math.max(0.25, g.hit?.dist ?? 6);
     const aim = now.map((n, i) => n + axes.f[i] * distance - pos[i]);
     const yaw = Math.atan2(aim[0], -aim[2]),
       pitch = Math.atan2(aim[1], Math.hypot(aim[0], aim[2]));
@@ -1100,7 +1102,7 @@ const View = (() => {
       }
       gl.viewport(0, 0, wi, he);
       const weather=weatherAt(g,settings);
-      const { r, u, f, eye, third } = camera(g, settings, alpha),
+      const { r, u, f, eye, third } = camera(g, settings, alpha, wi/he),
         underwater = g.get(...eye.map(Math.floor)) === 7,
         depth=underwater?cameraWaterDepth(g,eye):0,
         { l, c: sky } = tint(g,underwater,depth),
@@ -1196,16 +1198,67 @@ const View = (() => {
       }
       const ent = this.entityVertices;
       ent.length = 0;
+      // Lúmen. Local coordinates share the rider's yaw and entity batch.
+      function dragon(y){
+        const flap=Math.sin(animationTime*(g.vy>0?6:3.6));
+        const sweep=Math.sin(animationTime*2.1);
+        function part(x,h,z,w,t,d,id=112){
+          box(ent,x-w/2,y+h,z-d/2,w,t,d,id);
+        }
+        part(0,.35,0,.88,.64,1.72);
+        part(0,.26,0,.63,.2,1.43,109);
+        part(0,.9,0,.72,.14,.62,113);
+        part(0,.63,-.95,.55,.59,.68);
+        part(0,1.01,-1.43,.87,.48,.76);
+        part(0,.97,-1.92,.62,.27,.4,109);
+        part(0,1.48,-1.47,.13,.2,.23,110);
+        for(const s of [-1,1]){
+          part(.41*s,1.22,-1.65,.095,.13,.23,111);
+          part(.32*s,1.43,-1.15,.13,.25,.36,113);
+          part(.38*s,1.61,-.99,.095,.2,.21,110);
+          for(const z of [-.54,.55]){
+            part(.35*s,.1,z,.24,.46,.32);
+            part(.35*s,.02,z-.07,.25,.14,.41,109);
+          }
+          // A swept leading edge and scalloped membrane flex about the shoulder.
+          for(let j=0;j<5;j++){
+            const span=.38+j*.48;
+            const h=.79;
+            const edge=-.54-.17*Math.min(j,2)+Math.max(0,j-2)*.38;
+            const length=[1.39,1.22,1.52,1.09,.65][j];
+            const first=ent.length;
+            part(s*(span+.24),h,edge+length/2,.49,.08,length,j%2?108:109);
+            part(s*(span+.24),h+.03,edge,.49,.12,.18);
+            part(s*(span+.44),h+.015,edge+length*.52,.085,.09,length,112);
+            if(j===2||j===4)part(s*(span+.24),h+.03,edge+length,.39,.06,.15,111);
+            for(let i=first;i<ent.length;i+=6){
+              const along=Math.abs(ent[i])-.38;
+              ent[i+1]+=Math.min(along,1.2)*.31+along*(.12+.27*flap)-.08*along*along;
+            }
+          }
+        }
+        for(let j=0;j<5;j++){
+          const width=.54-.09*j, x=sweep*j*j*.018;
+          part(x,.48+.035*j,.96+j*.36,width,width*.75,.43);
+          part(x,.48+.035*j+width*.74,.96+j*.36,.085,.09,.19,111);
+        }
+        for(const s of [-1,1]){
+          part(sweep*.29+s*.14,.64,2.49,.2,.095,.49,108);
+          part(sweep*.29+s*.28,.68,2.69,.13,.08,.36,110);
+        }
+      }
       // Explorer model shared by local 3rd person and the remote P2P player.
       // Distinct torso, arms, boots, visor and pack; all procedural and batched.
       function explorerAvatar(p,remote=false) {
-        const x=p.x,y=p.y,z=p.z,yaw=p.yaw||0;
+        const mounted=!remote&&p.riding;
+        const x=p.x,y=p.y+(mounted?.41:0),z=p.z,yaw=p.yaw||0;
         const h=p.crouch?.79:1;
         const gait=remote?(p.walkCycle||0):(g.walkCycle||0);
-        const motion=remote?(p.moving?1:0):Math.min(1,(g.moveSpeed||0)/3.8);
+        const motion=mounted?0:remote?(p.moving?1:0):Math.min(1,(g.moveSpeed||0)/3.8);
         const wave=Math.sin(gait)*.10*motion;
         const bop=Math.abs(Math.sin(gait))*.035*motion;
         const start=ent.length;
+        if(mounted)dragon(p.y);
         const chest=remote?17:108, pants=remote?27:109, scarf=remote?111:113;
         box(ent,-.23,y+(.63+bop)*h,-.16,.46,.61*h,.33,chest); // coat
         box(ent,-.22,y+(.61+bop)*h,-.20,.44,.12*h,.40,12); // belt
@@ -1216,10 +1269,18 @@ const View = (() => {
         box(ent,.23,y+(.77+bop-wave)*h,-.13,.11,.43*h,.26,8);
         box(ent,-.33,y+(.75+bop+wave)*h,-.15,.09,.11*h,.30,109); // gauntlets
         box(ent,.24,y+(.75+bop-wave)*h,-.15,.09,.11*h,.30,109);
+        if(mounted){
+          for(const s of [-1,1]){
+            box(ent,s*.35-.18,y+.49,-.21,.36,.2,.35,pants);
+            box(ent,s*.49-.1,y+.16,-.21,.20,.38,.29,pants);
+            box(ent,s*.49-.11,y+.09,-.31,.22,.16,.39,112);
+          }
+        }else{
         box(ent,-.20,y+.11*h,-.13+wave,.18,.53*h,.27,pants);
         box(ent,.02,y+.11*h,-.13-wave,.18,.53*h,.27,pants);
         box(ent,-.21,y,-.23+wave,.19,.15*h,.35,112); // boots
         box(ent,.02,y,-.23-wave,.19,.15*h,.35,112);
+        }
         box(ent,-.18,y+(.79+bop)*h,.17,.36,.38*h,.13,12); // field pack
         box(ent,-.10,y+(1.03+bop)*h,.302,.20,.08*h,.035,scarf); // pack emblem
         // Held items and short swing cues apply to both explorers, without asset downloads.
@@ -1508,7 +1569,7 @@ const View = (() => {
         }
       }
       // Upload only when the selected block, orientation or placement changes.
-      if(g.hit){
+      if(g.hit && !g.p.riding){
         const hit=g.hit, preview=g.preview(), textured=settings.quality>0;
         const key=hit.p.join(',')+'|'+hit.b+'|'+(preview ?
           [preview.b,...preview.pos,preview.valid,textured].join(',') : '');
@@ -1604,7 +1665,7 @@ const View = (() => {
       if (!this.im) this.im = this.ctx.createImageData(W, H);
       if (this.depth?.length !== W * H) this.depth = new Float32Array(W * H);
       const pixels = this.im.data,
-        { r, u, f, eye: o, third } = camera(g, settings, alpha),
+        { r, u, f, eye: o, third } = camera(g, settings, alpha, W/H),
         [ox, oy, oz] = o,
         underwater = g.get(...o.map(Math.floor)) === 7,
         waterDepth = underwater ? cameraWaterDepth(g,o) : 0,
@@ -1803,6 +1864,15 @@ const View = (() => {
         this.ctx.fillRect(xx - w / 2, yy - w / 2, w, w);
       };
       if (third) {
+        if(g.p.riding){
+          const flap=.12+.23*Math.sin(phase*3.6);
+          for(let j=-9;j<=9;j++){
+            const a=j*.26;
+            drawSprite(g.p.x+r[0]*a,g.p.y+.69+Math.abs(a)*flap,g.p.z+r[2]*a,.32,Math.abs(j)===9?'#50efd4':'#25344b');
+          }
+          for(let j=0;j<8;j++)drawSprite(g.p.x-Math.sin(g.p.yaw)*j*.27,g.p.y+.61,
+            g.p.z+Math.cos(g.p.yaw)*j*.27,.75-j*.08,j===7?'#ffe174':'#25344b');
+        }
         const pixel = 0.102,
           height = g.crouch ? 0.8 : 1;
         for (let row = 0; row < explorer.length; row++)
@@ -1812,7 +1882,7 @@ const View = (() => {
             const offset = (col - 5) * pixel;
             drawSprite(
               g.p.x + r[0] * offset,
-              g.p.y + (explorer.length - row) * pixel * height,
+              g.p.y + (g.p.riding?.41:0) + (explorer.length - row) * pixel * height,
               g.p.z + r[2] * offset,
               pixel * 1.05,
               color,

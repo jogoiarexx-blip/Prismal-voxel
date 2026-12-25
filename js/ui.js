@@ -24,6 +24,7 @@
     remoteChestInventory = null,
     debug = false,
     gesture = null,
+    altitudePointers = new Map(),
     joystickPointer = null,
     lastForwardTap = 0,
     hotbarSwipe = null,
@@ -1096,6 +1097,7 @@
     gesture = null;
   }
   function clearMobileControls() {
+    altitudePointers.clear();
     joystickPointer = null;
     miningPointer = null;
     buildingPointer = null;
@@ -1105,6 +1107,7 @@
     if (g) {
       g.touchMove.forward = 0;
       g.touchMove.side = 0;
+      g.touchDown=false;
       g.keys.delete('Space');
       g.resetMining();
     }
@@ -1125,6 +1128,12 @@
     cameraHint();
   }
   function changeView() {
+    if(g?.p.riding){
+      g.rideFirst=!g.rideFirst;
+      hud();
+      toast(g.rideFirst?'Visão do cavaleiro':'Câmera de voo');
+      return;
+    }
     settings.thirdPerson = !settings.thirdPerson;
     savePrefs();
     hud();
@@ -1191,7 +1200,7 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.40',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.41',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
@@ -1394,6 +1403,8 @@
         ['Olhar', 'Mouse / setas'],
         ['Alternar câmera', 'V'],
         ['Diário da expedição', 'J'],
+        ['Montar Lúmen / desmontar no chão', 'X'],
+        ['Subir / descer em voo', 'Espaço / Shift'],
         ['Pular ou nadar', 'Espaço'],
         ['Correr / agachar', 'Ctrl / Shift'],
         ['Minerar ou atacar', 'Clique esquerdo'],
@@ -1932,7 +1943,17 @@
         stat('food', 'food', g.p.food) +
         (g.submerged || g.p.air < 95 ? stat('air', 'air', g.p.air) : '');
     const jumpButton = $('#touch [data-touch="jump"]');
-    $('#touchJumpLabel').textContent = g.swimming ? 'Nadar' : 'Pular';
+    const riding=!!g.p.riding, pad=$('#touch');
+    if(pad.dataset.riding!==String(riding)){
+      pad.dataset.riding=String(riding);
+      const ride=pad.querySelector('[data-touch="ride"]');
+      ride.textContent=riding?'Desmontar':'Montar';
+      ride.setAttribute('aria-pressed',String(riding));
+      pad.querySelector('[data-touch="down"]').hidden=!riding;
+      pad.querySelector('[data-touch="crouch"]').setAttribute('aria-pressed',String(g.touchCrouch));
+      jumpButton.setAttribute('aria-label',riding?'Subir':'Pular ou nadar');
+    }
+    $('#touchJumpLabel').textContent = riding?'Subir':g.swimming ? 'Nadar' : 'Pular';
     const active = g.inv[g.selected];
     const rotation = active && [49, 57, 69, 46, 167].includes(active.b) && g.buildRotation
       ? ' · Girada +' + (g.buildRotation * 90) + '°' : '';
@@ -1951,7 +1972,7 @@
       $('#hotbar')._old = html;
     }
     const aimedCreature = g.aimMob();
-    $('#target').textContent = aimedCreature
+    $('#target').textContent = riding ? '' : aimedCreature
       ? Voxel.farmAnimals.includes(aimedCreature.kind)
         ? (aimedCreature.juvenile?'Filhote de ':'')+aimedCreature.kind+(aimedCreature.tamed?(aimedCreature.follow?' · seguindo':' · domesticado'):'') + (g.inv[g.selected]?.b === Voxel.farmFood[aimedCreature.kind]
           ? ' · Usar para alimentar' : aimedCreature.tamed&&!g.inv[g.selected]?' · Usar: seguir/parar':aimedCreature.kind==='Vaca'?' · Balde para ordenhar':aimedCreature.kind==='Ovelha'?' · Tesoura para tosquiar':' · Animal pacífico')
@@ -2018,11 +2039,12 @@
         Math.floor(g.bag.y) +
         ', ' +
         Math.floor(g.bag.z);
-    $('#quest').innerHTML = '<small>' + (g.creative ? 'CRIATIVO' : 'GUIA DE CAMPO') + '</small>' + task;
+    if(riding)task=touch?'Segure Subir ou Descer · Pouse para desmontar':'Espaço sobe · Shift desce · X desmonta no chão';
+    $('#quest').innerHTML = '<small>' + (riding?'LÚMEN':g.creative ? 'CRIATIVO' : 'GUIA DE CAMPO') + '</small>' + task;
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.40 · ' +
+        'PRISMA 0.9.41 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +
@@ -2283,7 +2305,7 @@
         startX: e.clientX, startY: e.clientY, moved: false, mining: false };
       lookHoldTimer = setTimeout(() => {
         lookHoldTimer = null;
-        if (gesture?.id === e.pointerId && !gesture.moved && g && !g.paused) {
+        if (gesture?.id === e.pointerId && !gesture.moved && g && !g.p.riding && !g.paused) {
           gesture.mining = true;
           g.holding = true;
         }
@@ -2374,7 +2396,7 @@
       const tap = e.pointerType === 'touch' && !gesture.moved && !gesture.mining &&
         Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY) < 10;
       releaseGesture();
-      if (tap && g && screen === 'play' && !g.paused) g.use();
+      if (tap && g && !g.p.riding && screen === 'play' && !g.paused) g.use();
     }
     if (g && e.pointerType !== 'touch' && e.button === 0) g.resetMining();
   });
@@ -2481,8 +2503,11 @@
       case 'KeyR':
         g.use();
         break;
+      case 'KeyX':
+        g.toggleRide();hud();
+        break;
       case 'KeyF':
-        if (g.creative) {
+        if (g.creative && !g.p.riding) {
           g.fly = !g.fly;
           g.vy = 0;
           toast('Voo ' + (g.fly ? 'ativado' : 'desativado'));
@@ -2526,6 +2551,7 @@
     const x = e.clientX - (rect.left + rect.width / 2);
     const y = e.clientY - (rect.top + rect.height / 2);
     const radius = Math.min(rect.width, rect.height) * 0.34;
+    const travel=stick.offsetWidth*.34;
     const distance = Math.hypot(x, y);
     const scale = Math.min(1, distance / radius);
     const nx = distance ? x / distance : 0;
@@ -2533,7 +2559,7 @@
     const value = Math.max(0, (scale - 0.12) / 0.88);
     g.touchMove.side = nx * value;
     g.touchMove.forward = -ny * value;
-    knob.style.transform = `translate(${nx * scale * radius}px, ${ny * scale * radius}px)`;
+    knob.style.transform = `translate(${nx * scale * travel}px, ${ny * scale * travel}px)`;
   }
   stick.addEventListener('pointerdown', (e) => {
     if (!g || g.paused || screen !== 'play' || joystickPointer !== null) return;
@@ -2545,7 +2571,7 @@
     const rect = stick.getBoundingClientRect();
     const forwardTap = e.clientY < rect.top + rect.height * 0.39;
     const now = performance.now();
-    if (forwardTap && now - lastForwardTap < 350) {
+    if (forwardTap && lastForwardTap && now - lastForwardTap < 350) {
       g.touchSprint = true;
       const sprintButton = $('#touch [data-touch="sprint"]');
       sprintButton.setAttribute('aria-pressed', 'true');
@@ -2574,16 +2600,34 @@
         if (g) g.resetMining();
       }
       if (code === 'use' && buildingPointer === e.pointerId) buildingPointer = null;
-      if (code === 'jump' && g) g.keys.delete('Space');
+      if(code==='jump'||code==='down'){
+        if(altitudePointers.get(code)!==e.pointerId)return;
+        altitudePointers.delete(code);
+        if(g && code==='jump')g.keys.delete('Space');
+        if(g && code==='down')g.touchDown=false;
+      }
       b.classList.remove('pressed');
     };
     b.addEventListener('pointerdown', (e) => {
       if (!g || g.paused || screen !== 'play') return;
       e.preventDefault();
+      if(code==='jump'||code==='down'){
+        if(altitudePointers.has(code))return;
+        altitudePointers.set(code,e.pointerId);
+      }
       Sound.start();
       try { b.setPointerCapture(e.pointerId); } catch {}
       b.classList.add('pressed');
-      if (code === 'camera') changeView();
+      if(code==='ride'){
+        if(g.toggleRide()){
+          g.resetMining();
+          buildingPointer=null;
+          haptic(18);
+        }
+        hud();
+      }
+      else if(code==='down')g.touchDown=true;
+      else if (code === 'camera') changeView();
       else if (code === 'journal') guide('play', 2);
       else if (code === 'mine' && miningPointer === null) {
         miningPointer = e.pointerId;
