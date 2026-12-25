@@ -183,6 +183,12 @@ const View = (() => {
 #endif
  uniform float fogRange;
  vec4 material(float id){return texture2D(colors,vec2((id+.5)/${paletteWidth}.,.5));}
+ // World-space bands span multiple repeats of the detail mask. Keep the
+ // field continuous at chunk edges, including negative world positions.
+ float grove(vec2 xz){
+   vec2 q=abs(fract(vec2(dot(xz,vec2(.042,.019)),dot(xz,vec2(-.026,.067)))+vec2(.17,.43))-.5);
+   return smoothstep(.24,.77,q.x+q.y);
+ }
  void main(){
  float m=floor(mat+.5),f=(m>=80.&&m<=82.)?2.:floor(side+.5);
  vec2 uv=f<2.?w.zy:(f<4.?w.xz:w.xy);
@@ -283,6 +289,11 @@ const View = (() => {
        vec3 meadow=m==1.?mix(vec3(.215,.425,.185),vec3(.645,.75,.32),blade):
                            mix(vec3(.12,.37,.28),vec3(.41,.69,.50),blade);
        meadow*=.94+.12*cell;
+       if(quality>0.){
+         float dry=grove(w.xz);
+         vec3 warm=m==1.?vec3(1.32,1.01,.78):vec3(1.16,1.06,.93);
+         meadow*=mix(vec3(.76,.95,1.16),warm,dry);
+       }
        if(f==2.)col=meadow;
        else{
          float edge=.625+.0625*floor(4.*rnd(vec2(floor(uv.x*8.),floor(w.y))));
@@ -313,6 +324,11 @@ const View = (() => {
      }else{
        col*=.68+.70*tex.a;pat*=.45;
        if(quality>0.&&nearDetail>0.){
+         // Small lichen flakes pick out recesses in natural bark.
+         if(m!=91.){
+           float fleck=smoothstep(.73,.86,tex.g+.24*(.5-tex.a));
+           col=mix(col,vec3(.49,.59,.32),fleck*nearDetail*.52);
+         }
          float seam=1.-smoothstep(.035,.12,fract(uv.x*5.+(large-.5)*.18));
          vec2 knotUV=fract(uv*vec2(1.,.5))-.5;
          float knot=max(abs(knotUV.x)*1.8,abs(knotUV.y));
@@ -327,12 +343,22 @@ const View = (() => {
      vec3 leafCell=floor(w-normal*.01);
      float canopy=rnd(leafCell.xz+vec2(leafCell.y*13.7,leafCell.y*3.1));
      col*=.88+.24*canopy;
+     if(quality>0.){
+       float crown=grove(w.xz);
+       vec3 tips=m==6.?vec3(1.29,1.06,.81):vec3(1.05,1.09,1.18);
+       col*=mix(vec3(.74,.92,1.04),tips,crown);
+       // The blue mask offsets the leaf clusters without another sample.
+       float cluster=smoothstep(.54,.84,tex.g+.35*(large-.5));
+       col*=1.+nearDetail*(cluster-.42)*.25;
+     }
      col+=vec3(.10,.09,.02)*smoothstep(.72,.91,tex.g)*(f==2.?1.:.6);
      pat*=.62;
    }
    if(m==19.){
      col=mix(vec3(.14,.30,.18),vec3(.44,.64,.32),smoothstep(.06,.90,tex.g));
-     col*=.92+.16*cell;pat*=.56;
+     col*=.92+.16*cell;
+     if(quality>0.)col*=mix(vec3(.73,.93,1.08),vec3(1.19,1.04,.82),grove(w.xz));
+     pat*=.56;
    }
    if(m==4.){
      float ripple=sin(uv.x*12.+uv.y*6.+(large-.5)*1.4)*nearDetail;
@@ -351,6 +377,7 @@ const View = (() => {
    if(m==80.){
      float tip=smoothstep(.0,.44,floor(fract(w.y)*16.)/16.);
      col=mix(vec3(.13,.31,.105),vec3(.59,.765,.24),tip);
+     if(quality>0.)col*=mix(vec3(.76,.95,1.16),vec3(1.32,1.01,.78),grove(w.xz));
      float rib=1.-step(.32,abs(side-2.));
      col*=.73+.31*tex.g+.14*step(2.,side)+.20*rib*nearDetail;pat*=.28;
    }

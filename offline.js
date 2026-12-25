@@ -1,6 +1,6 @@
 'use strict';
 const PREFIX = 'prisma-pages:' + self.registration.scope + ':';
-const CACHE = PREFIX + '0.9.39',
+const CACHE = PREFIX + '0.9.40',
   FILES = [
     './',
     './index.html',

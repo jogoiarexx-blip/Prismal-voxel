@@ -1,3 +1,9 @@
+# Mundo Prisma v0.9.40 — Bosques e campos
+
+- No WebGL médio e alto, a grama e as plantas alternam entre verdes frios e tons dourados. O musgo e as copas ganham variações de cor que atravessam as bordas das regiões.
+- De perto, as folhas aparecem em pequenos grupos e os troncos ganham manchas de líquen. O desenho usa os canais da textura compartilhada de 64 × 64, sem imagens, amostras de textura ou etapas de desenho adicionais.
+- A qualidade baixa e o modo CPU preservam a aparência anterior. Os mundos salvos e a geração do terreno continuam iguais.
+
 # Mundo Prisma v0.9.39 — Prévia de construção
 
 - No WebGL, o contorno dourado marca o bloco selecionado. Verde indica onde construir e vermelho com diagonais sinaliza um espaço bloqueado. A prévia acompanha os degraus, a altura da porta e as duas partes da cama.
