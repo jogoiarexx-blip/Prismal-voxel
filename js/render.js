@@ -668,7 +668,14 @@ const View = (() => {
     'attribute vec3 pos;' +
     common +
     'void main(){vec3 d=pos-eye;float z=dot(d,F);gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.122,z);}';
-  const lineF = 'precision mediump float;void main(){gl_FragColor=vec4(1.,.94,.64,.92);}';
+  const guideV = 'attribute vec4 pos;varying lowp vec3 tint;' + common + `
+    void main(){
+      vec3 d=pos.xyz-eye;
+      float z=dot(d,F);
+      tint=pos.w<0.?vec3(1.,.21,.16):pos.w>0.?vec3(.22,1.,.76):vec3(1.,.91,.53);
+      gl_Position=vec4(dot(d,R)*proj.x,dot(d,U)*proj.y,1.0005*z-.12,z);
+    }`;
+  const lineF = 'precision mediump float;varying lowp vec3 tint;void main(){gl_FragColor=vec4(tint,1.);}';
   const rainF = 'precision mediump float;uniform vec4 weather;uniform float light;void main(){gl_FragColor=vec4(.58,.72,.83,(.12+.24*light)*weather.x);}';
   function makeProgram(gl, vs, fs) {
     function comp(src, type) {
@@ -863,6 +870,45 @@ const View = (() => {
     }
     return true;
   }
+  // The guide is deliberately simpler than the textured model. Draw the
+  // envelope of each half, or the two steps, without outlining every hinge.
+  function buildGuide(hit, preview, textured) {
+    const lines=[], faces=[];
+    function frame(x,y,z,w,h,d,state) {
+      const lo=[x-.004,y-.004,z-.004], hi=[x+w+.004,y+h+.004,z+d+.004];
+      function vertex(bits) {
+        lines.push(bits&1?hi[0]:lo[0],bits&2?hi[1]:lo[1],bits&4?hi[2]:lo[2],state);
+      }
+      for(let axis=1;axis<=4;axis*=2) for(let i=0;i<8;i++){
+        if(i&axis)continue;
+        vertex(i);vertex(i|axis);
+      }
+      if(state<0){vertex(0);vertex(7);vertex(1);vertex(6);vertex(2);vertex(5);vertex(3);vertex(4);}
+    }
+    function piece(id,[x,y,z],state){
+      const parts=Voxel.shapeParts(id) || [[0,0,0,1,1,1]];
+      const stairs=(id>=49&&id<=52)||(id>=69&&id<=72);
+      let x0=1,y0=1,z0=1,x1=0,y1=0,z1=0;
+      for(const [u,v,t,w,h,d,material] of parts){
+        if(state>0 && textured) box(faces,x+u,y+v,z+t,w,h,d,material??id);
+        if(stairs){
+          if(h>.4)frame(x+u,y+v,z+t,w,h,d,state);
+        }else{
+          x0=Math.min(x0,u);y0=Math.min(y0,v);z0=Math.min(z0,t);
+          x1=Math.max(x1,u+w);y1=Math.max(y1,v+h);z1=Math.max(z1,t+d);
+        }
+      }
+      if(!stairs)frame(x+x0,y+y0,z+z0,x1-x0,y1-y0,z1-z0,state);
+    }
+    piece(hit.b,hit.p,0);
+    if(preview){
+      const {pos,b,partnerB,partnerPos,valid}=preview, state=valid?1:-1;
+      piece(b,pos,state);
+      if(partnerPos)piece(partnerB,partnerPos,state);
+      else if(Voxel.doorLower(b))piece(b+40,[pos[0],pos[1]+1,pos[2]],state);
+    }
+    return {lines:new Float32Array(lines),faces:new Float32Array(faces)};
+  }
   class GLRender {
     constructor(canvas, gl) {
       this.canvas = canvas;
@@ -878,7 +924,7 @@ const View = (() => {
       this.materials = uploadMaterials(gl, this.p.prog);
       this.textureBytes = this.materials.bytes;
       this.skyP = makeProgram(gl, skyV, skyF);
-      this.line = makeProgram(gl, lineV, lineF);
+      this.line = makeProgram(gl, guideV, lineF);
       this.rainP = makeProgram(gl,lineV,rainF);
       this.rainStaging = new Float32Array(120*6);
       this.rainRoofCache = new WeakMap();
@@ -897,6 +943,7 @@ const View = (() => {
       this.entityStaging = new Float32Array(0);
       this.lampStaging = new Float32Array(32);
       this.outline = gl.createBuffer();
+      this.ghost = gl.createBuffer();
       this.rainBuffer = gl.createBuffer();
       gl.enable(gl.DEPTH_TEST);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -995,6 +1042,7 @@ const View = (() => {
       }
     }
     reset() {
+      this.guideKey=null;
       this.clearAttributes();
       this.rainRoofCache = new WeakMap();
       for (let k of this.meshes.keys()) this.remove(k);
@@ -1432,28 +1480,39 @@ const View = (() => {
           this.calls++;this.rainDrops=n/6;
         }
       }
-      // Outline the aimed block and, when holding a construction piece, its destination.
-      // Both reuse one tiny dynamic buffer; no persistent ghost mesh.
-      const outlines = g.hit ? [g.hit.p] : [];
-      const preview = g.preview();
-      if (preview?.valid) outlines.push(preview.pos);
-      if (outlines.length) {
-        use(this.line);
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.outline);
-        this.attr(this.line.a.pos, 3, 0, 0);
-        for (const p of outlines) {
-          const o = [];
-          for (let ax = 0; ax < 3; ax++) {
-            const u = (ax + 1) % 3, v = (ax + 2) % 3;
-            for (let i of [0, 1]) for (let j of [0, 1]) for (let k of [0, 1]) {
-              const t = p.map(x => x - .004);
-              t[ax] += 1.008 * k; t[u] += 1.008 * i; t[v] += 1.008 * j;
-              o.push(...t);
-            }
+      // Upload only when the selected block, orientation or placement changes.
+      if(g.hit){
+        const hit=g.hit, preview=g.preview(), textured=settings.quality>0;
+        const key=hit.p.join(',')+'|'+hit.b+'|'+(preview ?
+          [preview.b,...preview.pos,preview.valid,textured].join(',') : '');
+        if(this.guideKey!==key){
+          const {lines,faces}=buildGuide(hit,preview,textured);
+          this.guideKey=key;
+          this.guideLines=lines.length/4;
+          this.guideFaces=faces.length/6;
+          gl.bindBuffer(gl.ARRAY_BUFFER,this.outline);
+          gl.bufferData(gl.ARRAY_BUFFER,lines,gl.DYNAMIC_DRAW);
+          if(faces.length){
+            gl.bindBuffer(gl.ARRAY_BUFFER,this.ghost);
+            gl.bufferData(gl.ARRAY_BUFFER,faces,gl.DYNAMIC_DRAW);
           }
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(o), gl.DYNAMIC_DRAW);
-          gl.drawArrays(gl.LINES, 0, o.length / 3);
         }
+        if(this.guideFaces){
+          // Reuse opaque material textures, lighting and uniforms from this frame.
+          this.clearAttributes();
+          gl.useProgram(this.p.prog);
+          gl.enable(gl.BLEND);
+          gl.blendColor(0,0,0,.27);
+          gl.blendFunc(gl.CONSTANT_ALPHA,gl.ONE_MINUS_CONSTANT_ALPHA);
+          geom(this.ghost,this.guideFaces);
+          gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+          gl.disable(gl.BLEND);
+        }
+        use(this.line);
+        gl.bindBuffer(gl.ARRAY_BUFFER,this.outline);
+        this.attr(this.line.a.pos,4,0,0);
+        gl.drawArrays(gl.LINES,0,this.guideLines);
+        this.calls++;
       }
     }
   }

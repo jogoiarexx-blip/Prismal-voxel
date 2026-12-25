@@ -160,6 +160,32 @@ const server=http.createServer(async(req,res)=>{
             g.elapsed=12;
             if(pixels(split).some((v,i)=>v!==frozen[i]))throw Error('Reduced motion changed water');
             if(pixels(split,true).every((v,i)=>v===frozen[i]))throw Error('Water did not animate');
+            // A stationary guide uploads one outline and one shared-material mesh.
+            g.p={yaw:0,pitch:-.3};
+            g.hit={p:[8,66,8],b:3};
+            const draft={pos:[8,67,8],b:49,valid:true};
+            g.preview=()=>draft;
+            const drawGuide=quality=>renderer.draw(g,{...settings,quality,weatherEffects:false},1);
+            const upload=ctx.bufferData;
+            let uploads=0;
+            ctx.bufferData=function(...args){uploads++;return upload.apply(this,args)};
+            try{
+              drawGuide(1);drawGuide(1);drawGuide(1);
+              if(uploads!==2||!renderer.guideFaces||renderer.guideLines!==72)
+                throw Error('Stationary stair guide failed '+uploads+' / '+renderer.guideLines);
+              draft.b=50;drawGuide(1);
+              if(uploads!==4)throw Error('Stair rotation did not refresh guide');
+              draft.valid=false;drawGuide(1);
+              if(renderer.guideFaces||renderer.guideLines<=72)throw Error('Invalid guide failed');
+              draft.valid=true;drawGuide(0);
+              if(renderer.guideFaces)throw Error('Unexpected textured guide on low');
+              draft.b=57;drawGuide(2);
+              if(!renderer.guideFaces||renderer.guideLines!==72)throw Error('Incomplete door');
+              Object.assign(draft,{b:126,partnerB:130,partnerPos:[8,67,7]});drawGuide(2);
+              if(renderer.guideLines!==72||!renderer.guideFaces)throw Error('Incomplete bed');
+              if(ctx.getError()!==ctx.NO_ERROR||!ctx.getParameter(ctx.DEPTH_WRITEMASK)||ctx.isEnabled(ctx.BLEND))
+                throw Error('Guide leaked GL state');
+            }finally{ctx.bufferData=upload}
             renderer.reset();renderer.install('0,0',room);
           }
           // Force a storm from the deterministic timeline, then verify the

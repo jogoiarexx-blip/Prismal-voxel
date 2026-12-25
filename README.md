@@ -1,3 +1,8 @@
+# Mundo Prisma v0.9.39 — Prévia de construção
+
+- No WebGL, o contorno dourado marca o bloco selecionado. Verde indica onde construir e vermelho com diagonais sinaliza um espaço bloqueado. A prévia acompanha os degraus, a altura da porta e as duas partes da cama.
+- Nas qualidades média e alta, a projeção translúcida reutiliza os materiais do cenário. Na baixa, aparece só o contorno. A geometria fica na GPU enquanto a seleção e a prévia permanecem iguais.
+
 # Mundo Prisma v0.9.38 — Rios e margens
 
 - As ondulações usam o mesmo padrão dos veios de madeira. Os reflexos acompanham a luz do céu, do sol e da lua. A areia escurece na beira do rio e a espuma acompanha as margens, inclusive entre regiões.
