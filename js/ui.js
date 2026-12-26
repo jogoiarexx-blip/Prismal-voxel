@@ -1164,6 +1164,13 @@
       navigationCard('bag','▣ Mochila perdida',g.bag?'Recupere os itens deixados ao morrer':'Nenhuma mochila perdida',!!g.bag,active==='bag'),
       navigationCard('pin','⚑ Ponto marcado',g.navPin?'X '+g.navPin.x+' · Z '+g.navPin.z:'Marque um local da exploração',!!g.navPin,active==='pin'),
     ];
+    for(const island of g.islands||[]){
+      const k='sky:'+island.id;
+      const loot=g.chests[[island.x,island.y+1,island.z].join(',')]?.some(Boolean);
+      const status=g.creative||g.meta.difficulty==='peaceful'?'Livre':(g.skyWins&(1<<island.id))?'Draco derrotado':'Draco Rubro';
+      options.push(navigationCard(k,'✦ '+island.label,status+' · '+(loot?'Baú cheio':'Sem tesouro')+
+        ' · Altura '+island.y+' · '+Math.round(Math.hypot(g.p.x-island.x,g.p.z-island.z))+' m',true,active===k));
+    }
     for(let i=0;i<3;i++) {
       const s=g.sites?.find(v=>v?.id===i);
       if(!s) continue;
@@ -1200,7 +1207,7 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.42',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.43',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
@@ -1429,6 +1436,7 @@
         ['Olhar', 'Mouse / setas'],
         ['Alternar câmera', 'V'],
         ['Diário da expedição', 'J'],
+        ['Ilhas flutuantes', 'H → escolha um ninho'],
         ['Ninho de dragões / sopro em voo', 'L / C'],
         ['Montar / desmontar no chão', 'X'],
         ['Subir / descer em voo', 'Espaço / Shift'],
@@ -2074,11 +2082,15 @@
         Math.floor(g.bag.z);
     if(riding)task=touch?'Segure Subir ou Descer · Pouse para desmontar':'Espaço sobe · Shift desce · X desmonta'+
       (g.networkGuest?'':recharge?' · Sopro em '+recharge+' s':' · C sopro');
+    const draco=g.mobs.find(m=>m.kind==='Draco Rubro'&&m.hp>0);
+    if(draco)task='Draco Rubro · '+draco.hp+' PV · '+(draco.wind>0?'Desvie agora!':riding&&!g.networkGuest?
+      (recharge?'Sopro em '+recharge+' s':touch?'Toque em Sopro':'C para atacar'):'Mantenha distância');
+    else if(riding&&navTarget?.key.startsWith('sky:'))task='Altitude '+Math.floor(g.p.y)+' / '+navTarget.y+' · Pouse junto ao baú';
     $('#quest').innerHTML = '<small>' + (riding?(g.nest.selected?'FAÍSCA':'LÚMEN'):g.creative ? 'CRIATIVO' : 'GUIA DE CAMPO') + '</small>' + task;
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.42 · ' +
+        'PRISMA 0.9.43 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +

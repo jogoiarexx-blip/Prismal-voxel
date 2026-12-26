@@ -8,7 +8,7 @@ const Navigation = (() => {
   function normalize(mode) {
     if (typeof mode !== 'string') return 'objective';
     if (modes.includes(mode)) return mode;
-    if (/^(ruin|treasure):[012]$/.test(mode)) return mode;
+    if (/^(ruin|treasure|sky):[012]$/.test(mode)) return mode;
     return 'objective';
   }
   function target(session) {
@@ -24,6 +24,9 @@ const Navigation = (() => {
       point=(session.sites || []).find(s=>s && !(session.seals||[])[s.id]);
       label=point ? ((typeof Voxel !== 'undefined' ? Voxel.ruins?.[point.id]?.name : null) || 'Próxima ruína') : '';
       key=point ? 'objective:'+point.id : '';
+    } else if (mode.startsWith('sky:')) {
+      point=session.islands?.find(i=>i.id===Number(mode.slice(4)));
+      label=point?.label;key=mode;
     } else if (mode.startsWith('treasure:')) {
       if(session.generator!==5 || typeof Voxel==='undefined')return null;
       point=Voxel.treasurePoint(site(Number(mode.slice(9))));

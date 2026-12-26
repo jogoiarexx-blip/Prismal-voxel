@@ -108,6 +108,19 @@ const Game = (() => {
       this.eyeHeight = 1.62;
       this.previousEye = null;
       this.chests = rec.chests || {};
+      this.islands=Voxel.skyPlan(this.seed,this.edits,this.p,rec.skyLayout);
+      this.skyLayout=[-1,-1,-1];
+      this.skyWins=(rec.skyWins|0)&7;
+      for(const island of this.islands){
+        const {id,x,y,z,k}=island;
+        this.skyLayout[id]=k;
+        const chest=[x,y+1,z].join(',');
+        if(!rec.skyLayout&&!this.chests[chest]){
+          const loot=Array(18).fill(null);
+          loot[0]=slot(23,3+id);loot[1]=slot(11,2+id);loot[2]=slot(13,1+id);
+          this.chests[chest]=loot;
+        }
+      }
       this.furnaces = this.restoreFurnaces(rec.furnaces);
       this.furnaceTarget = null;
       this.feeders = this.restoreFeeders(rec.feeders);
@@ -272,7 +285,7 @@ const Game = (() => {
           if(this.edits[k]) edits[k]={...this.edits[k]};
         }
         const job={cx,cz,rev:this.revs.get(best)||0,seed:this.seed,edits,meshFormat:this.renderer?.meshFormat,
-          generator:this.generator,sites:this.sites,cacheLimit:this.chunkCacheLimit};
+          generator:this.generator,sites:this.sites,islands:this.islands,cacheLimit:this.chunkCacheLimit};
         if (this.sectionMeshes) {
           const mask=this.chunks.get(best)?.sectioned ? (this.sectionDirty.get(best)||Voxel.allSections) : Voxel.allSections;
           job.sections=Array.from({length:Voxel.sectionCount},(_,i)=>i).filter(i=>mask&(1<<i));
@@ -644,8 +657,8 @@ const Game = (() => {
       const wall=Voxel.ray((x,y,z)=>this.get(x,y,z,true),eye,d,16);
       let end=wall?.dist??16, victim=null;
       for(const m of this.mobs){
-        if(m.hp<=0||m.dying||!['Raspejante','Zumbi','Vigia de Cascalho','Guardião Prisma'].includes(m.kind))continue;
-        const boss=m.kind==='Guardião Prisma';
+        if(m.hp<=0||m.dying||!['Raspejante','Zumbi','Vigia de Cascalho','Guardião Prisma','Draco Rubro'].includes(m.kind))continue;
+        const boss=m.kind==='Guardião Prisma'||m.kind==='Draco Rubro';
         const x=m.x-eye[0], y=m.y+(boss?1.1:m.kind==='Raspejante'?.45:.88)-eye[1], z=m.z-eye[2];
         const along=x*d[0]+y*d[1]+z*d[2];
         if(along<=0||along>=end||x*x+y*y+z*z-along*along>(boss?1.65:.66))continue;
@@ -664,7 +677,7 @@ const Game = (() => {
             b:i%2?110:this.nest.selected?114:111,life:.22,vx:0,vy:1,vz:0});
         }
       }
-      this.notify(victim?'Sopro • '+victim.kind:'Sopro lançado');
+      if(!victim||victim.hp>0)this.notify(victim?'Sopro • '+victim.kind:'Sopro lançado');
       return true;
     }
     toggleRide() {
@@ -878,6 +891,10 @@ const Game = (() => {
       if (mob.hp <= 0 && !mob.dying) {
         mob.dying = .55; mob.wind = 0;
         if (mob.kind === 'Guardião Prisma') this.goals.guardian = true;
+        if(mob.kind==='Draco Rubro'){
+          this.skyWins|=1<<mob.island;
+          this.notify('Draco derrotado • '+this.islands.find(i=>i.id===mob.island)?.label);
+        }
         const products=Voxel.farmDrops[mob.kind];
         if(products) {
           if(!mob.juvenile) for(const [b,n] of products) {
@@ -910,7 +927,7 @@ const Game = (() => {
       if (!this.networkGuest || !Array.isArray(msg?.mobs) || msg.mobs.length > 24 ||
           !Number.isSafeInteger(msg.seq) || msg.seq <= this.lastNetworkMobSeq) return false;
       const allowed = new Set(['Saltim','Musgato','Luzerrante','Raspejante','Zumbi','Vigia de Cascalho',
-        'Guardião Prisma','Ovelha','Porco','Vaca','Galinha']);
+        'Guardião Prisma','Draco Rubro','Ovelha','Porco','Vaca','Galinha']);
       const old = new Map(this.mobs.map(m => [m.id,m]));
       const out=[];
       for (const row of msg.mobs) {
@@ -1849,6 +1866,50 @@ const Game = (() => {
       m.y = floor;
       return true;
     }
+    skyPatrol(){
+      const p=this.p;
+      if(p.y<93||this.mobs.length>=23||this.mobs.some(m=>m.kind==='Draco Rubro'))return;
+      for(const i of this.islands||[]){
+        if((this.skyWins&(1<<i.id))||Math.hypot(i.x-p.x,i.y+4-p.y,i.z-p.z)>21)continue;
+        const x=i.x+.5,y=i.y+7,z=i.z-5.5;
+        if(this.bounds(x,y,z,2))continue;
+        this.mobs.push({kind:'Draco Rubro',id:this.nextMobId++,island:i.id,x,y,z,hp:10+5*i.id,cool:2.5});
+        this.notify('Draco Rubro • Desvie quando ele brilhar');
+        break;
+      }
+    }
+    flyDraco(m,dt){
+      const i=this.islands?.find(s=>s.id===m.island),p=this.p;
+      if(!i||Math.hypot(i.x-p.x,i.y+4-p.y,i.z-p.z)>31){m.departed=true;return;}
+      const dx=p.x-m.x,dz=p.z-m.z,dy=p.y+.3-m.y;
+      const range=Math.hypot(dx,dy,dz);
+      m.face=Math.atan2(dx,-dz);
+      if(m.stun>0){m.wind=0;return;}
+      if(m.wind>0){
+        m.wind=Math.max(0,m.wind-dt);
+        if(m.wind===0){
+          m.cool=3.6;m.attack=.36;
+          const a=m.aimX-m.x,b=m.aimY-m.y-1,c=m.aimZ-m.z,len=Math.hypot(a,b,c)||1;
+          const d=[a/len,b/len,c/len];
+          const wall=Voxel.ray((x,y,z)=>this.get(x,y,z,true),[m.x,m.y+1,m.z],d,len);
+          if(this.settings.motion!==false)for(let j=1;j<(wall?.dist??len);j+=1.2)
+            this.fragments.push({x:m.x+j*d[0],y:m.y+1+j*d[1],z:m.z+j*d[2],b:110,life:.26,vx:0,vy:.7,vz:0});
+          if(!wall&&Math.hypot(p.x-m.aimX,p.y+1.3-m.aimY,p.z-m.aimZ)<1.65)this.damage(9,m.kind);
+        }
+        return;
+      }
+      if(m.cool<=0&&range<13&&p.y>i.y-2){
+        m.wind=1.2;m.aimX=p.x;m.aimY=p.y+1.3;m.aimZ=p.z;
+        this.notify('Sopro do Draco • Desvie!');
+        return;
+      }
+      const angle=this.elapsed*.47+i.id;
+      const x=i.x+.5+Math.cos(angle)*7,z=i.z+.5+Math.sin(angle)*7;
+      const y=clip(p.y+1,i.y+4,i.y+12)+Math.sin(angle*2);
+      const k=Math.min(1,dt*4.6/(Math.hypot(x-m.x,y-m.y,z-m.z)||1));
+      const nx=m.x+(x-m.x)*k,ny=m.y+(y-m.y)*k,nz=m.z+(z-m.z)*k;
+      if(!this.bounds(nx,ny,nz,2)){m.x=nx;m.y=ny;m.z=nz;}
+    }
     ai(dt) {
       const peaceful = this.creative || this.meta.difficulty === 'peaceful';
       const p = this.p,
@@ -1858,6 +1919,7 @@ const Game = (() => {
       const nearLight = (x, y, z, rad) => lights.some(l =>
         (l[0] - x) ** 2 + (l[1] - y) ** 2 + (l[2] - z) ** 2 < rad * rad);
       this.spawnTick -= dt;
+      if(!peaceful&&p.y>=93&&Math.floor(this.elapsed)!==Math.floor(this.elapsed-dt))this.skyPatrol();
       if (this.spawnTick <= 0) {
         this.spawnTick = 6;
         const living = this.mobs.filter(m => m.hp > 0 && !m.dying);
@@ -1942,6 +2004,11 @@ const Game = (() => {
           continue;
         }
         if (m.hp <= 0) { m.dying = .01; continue; }
+        if(kind==='Draco Rubro'){
+          if(peaceful)m.departed=true;
+          else this.flyDraco(m,dt);
+          continue;
+        }
         if(kind==='Zumbi' && !night) {
           // Keep the exact terrain sample while the zombie is stationary.
           const cache=this.mobTerrainCache ||= new WeakMap();
@@ -2051,8 +2118,8 @@ const Game = (() => {
         m.motion = (m.motion || 0) + (targetMotion - (m.motion || 0)) * Math.min(1, dt * 12);
       }
       this.mobs = this.mobs.filter(m =>
-        !((m.hp <= 0) && m.dying === 0) &&
-        (m.kind === 'Guardião Prisma' || (isFarm(m.kind)&&m.tamed) || Math.hypot(m.x - p.x, m.z - p.z) <
+        !m.departed && !((m.hp <= 0) && m.dying === 0) &&
+        (m.kind === 'Draco Rubro' || m.kind === 'Guardião Prisma' || (isFarm(m.kind)&&m.tamed) || Math.hypot(m.x - p.x, m.z - p.z) <
           (isFarm(m.kind) ? 44 : (night ? 47 : 19)) ||
           (this.networkHost && this.remotePlayer?.active &&
             Math.hypot(m.x-this.remotePlayer.x,m.z-this.remotePlayer.z)<(isFarm(m.kind)?44:47))));
@@ -2100,7 +2167,7 @@ const Game = (() => {
           const loaded = this.chunks.get(k)?.a;
           if (loaded) return loaded[i];
           if (!nearbyTerrain.has(k)) nearbyTerrain.set(k,
-            Voxel.generate(cx, cz, this.seed, this.sites, this.generator).a);
+            Voxel.generate(cx, cz, this.seed, this.sites, this.generator,this.islands).a);
           return nearbyTerrain.get(k)[i];
         };
         const lower = blockAt(x, y, z);
@@ -2160,6 +2227,7 @@ const Game = (() => {
         bag: this.bag,
         goals: this.goals,
         sites: this.sites,
+        skyLayout:this.skyLayout,skyWins:this.skyWins,
         plots: this.plots,
         bed: this.bed,
         house: this.house,

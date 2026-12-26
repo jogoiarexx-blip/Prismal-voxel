@@ -1037,7 +1037,60 @@ const Voxel = (() => {
   }
   const idx = (x, y, z) => (y * 16 + z) * 16 + x;
   const key = (x, z) => x + ',' + z;
-  function generate(cx, cz, s, sites = [], generator = 1) {
+  const skyNames=['Ninho de Âmbar','Ninho da Névoa','Ninho de Cristal'];
+  // Store only the chosen candidate per island. Never re-plan around later edits.
+  function skyPlan(seed,edits,player,layout){
+    const islands=[];
+    for(let id=0;id<3;id++){
+      const saved=layout?.[id];
+      if(saved===-1)continue;
+      for(let k=0;k<16;k++){
+        const fixed=Number.isInteger(saved)&&saved>=0&&saved<16;
+        if(fixed&&k!==saved)continue;
+        const turn=hash(28,19,seed)*Math.PI*2+id*2.0944+(k%4)*.31;
+        const radius=52+id*24+Math.floor(k/4)*34;
+        const x=Math.round(Math.cos(turn)*radius),z=Math.round(Math.sin(turn)*radius);
+        const y=111+id*12;
+        if(!fixed){
+          if(player&&Math.abs(player.y-y)<15&&Math.hypot(player.x-x,player.z-z)<15)continue;
+          let occupied=false;
+          for(let cx=(x-12)>>4;cx<=(x+12)>>4;cx++)
+            for(let cz=(z-12)>>4;cz<=(z+12)>>4;cz++){
+              const changes=edits[key(cx,cz)];
+              if(changes)for(const i in changes)if(Math.abs((i>>8)-y)<=14){occupied=true;break;}
+            }
+          if(occupied)continue;
+        }
+        islands.push({id,x,y,z,k,label:skyNames[id]});
+        break;
+      }
+    }
+    return islands;
+  }
+  function skyIsland(site,set,seed){
+    const {x,y,z,id}=site;
+    for(let u=-9;u<=9;u++)for(let v=-9;v<=9;v++){
+      const grit=hash(x+u,z+v,seed^945);
+      const edge=8.1+grit*1.2-Math.hypot(u,v*1.1);
+      if(edge<0)continue;
+      const depth=Math.floor(edge*.86+grit*2);
+      for(let i=0;i<=depth;i++){
+        const b=i===0?[1,17,19][id]:i===1?2:i===depth&&grit>.86?11:3;
+        set(x+u,y-i,z+v,b);
+      }
+      const ring=Math.max(Math.abs(u),Math.abs(v));
+      if(ring===2&&!(u===0&&v===2))set(x+u,y+1,z+v,grit>.45?53:8);
+      if(ring>4&&edge>1&&grit>.91)set(x+u,y+1,z+v,id===2?32:6);
+    }
+    set(x,y+1,z,15);
+    for(const sign of [-1,1]){
+      for(let h=1;h<=3+id;h++)set(x+sign*4,y+h,z-3,id===2?32:27);
+      set(x+sign*4,y+4+id,z-3,13);
+      set(x+sign*4,y+2,z-2,19);
+      set(x+sign*2,y+2,z-2,11);
+    }
+  }
+  function generate(cx, cz, s, sites = [], generator = 1, islands = []) {
     const a = new Uint8Array(16 * 16 * H),
       ox = cx * 16,
       oz = cz * 16;
@@ -1129,6 +1182,9 @@ const Voxel = (() => {
     for (const site of sites)
       if (site.x + 4 >= ox && site.z + 4 >= oz && site.x - 4 < ox + 16 && site.z - 4 < oz + 16)
         { buildRuin(site, set); if(generator===5)decorateExpedition(site,set); }
+    for(const island of islands)
+      if(island.x+9>=ox&&island.x-9<ox+16&&island.z+9>=oz&&island.z-9<oz+16)
+        skyIsland(island,set,s);
     return { a, top };
   }
   const directions = [
@@ -1256,7 +1312,7 @@ const Voxel = (() => {
       const k = key(cx + dx, cz + dz);
       let raw = cache.get(k);
       if (!raw) {
-        raw = generate(cx + dx, cz + dz, seed, job.sites, job.generator);
+        raw = generate(cx + dx, cz + dz, seed, job.sites, job.generator, job.islands);
       } else {
         // Refresh recency so frequently reused neighboring terrain stays cached.
         cache.delete(k);
@@ -1592,7 +1648,7 @@ const Voxel = (() => {
     expeditionChests,
     hash,
     land,
-    generate,
+    skyPlan,generate,
     idx,
     key,
     clip,

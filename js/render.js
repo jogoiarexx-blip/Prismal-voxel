@@ -134,7 +134,15 @@ const View = (() => {
     }
     if (reach < (g.p.riding ? 2.6 : .75)) return { ...axes, eye, third: false };
     const pos = eye.map((n, i) => n + dir[i] * reach);
-    const distance = g.p.riding ? 6 : Math.max(0.25, g.hit?.dist ?? 6);
+    // Align the reticle with the breath ray at the flying target's depth.
+    // This only corrects camera parallax, leaving yaw and pitch to the player.
+    let distance = g.p.riding ? 6 : Math.max(0.25, g.hit?.dist ?? 6);
+    if(g.p.riding)for(const m of g.mobs){
+      if(m.kind!=='Draco Rubro'||m.hp<=0)continue;
+      const depth=(m.x-now[0])*axes.f[0]+(m.y+1.1-now[1])*axes.f[1]+(m.z-now[2])*axes.f[2];
+      if(depth>0)distance=Math.max(4,Math.min(16,depth));
+      break;
+    }
     const aim = now.map((n, i) => n + axes.f[i] * distance - pos[i]);
     const yaw = Math.atan2(aim[0], -aim[2]),
       pitch = Math.atan2(aim[1], Math.hypot(aim[0], aim[2]));
@@ -1372,7 +1380,36 @@ const View = (() => {
         const eyes=(height,depth,material=110,spacing=.18,size=.09)=>{
           for (const side of [-1,1]) piece(side*spacing-size/2,height,-depth,size,size,size*.6,material);
         };
-        if (kind === 'Ovelha') {
+        if(kind==='Draco Rubro'){
+          const glow=mob.wind>0?110:23;
+          const lift=settings.motion===false?.14:Math.sin(t*5)*.29;
+          piece(-.48,.54,-.73,.96,.82,1.3,65);
+          piece(-.38,.62,.46,.76,.56,.66,117);
+          piece(-.25,.73,1,.5,.34,.71,65);
+          piece(-.11,.78,1.64,.22,.23,.62,110);
+          piece(-.36,.88,-1.16,.72,.62,.68,65);
+          piece(-.48,1.04,-1.72,.96,.66,.77,23);
+          piece(-.33,.94,-2.03,.66,.35,.42,glow);
+          eyes(1.36,1.75,110,.3,.15);
+          for(const sign of [-1,1]){
+            piece(sign*.33-.085,1.66,-1.27,.17,.46,.24,113);
+            piece(sign*.39-.13,.29,-.24,.26,.41,.52,117);
+            for(let j=0;j<4;j++){
+              const off=.41+j*.52;
+              const first=ent.length,h=1.02;
+              const z=-.62+Math.abs(j-1)*.27;
+              const left=sign<0?-off-.54:off;
+              piece(left,h,z,.54,.16,1.26-j*.14,j%2?65:23);
+              piece(left,h+.055,z-.08,.54,.17,.19,117);
+              if(j===3)piece(left,h+.12,z+.17,.51,.09,.28,glow);
+              for(let v=first;v<ent.length;v+=6){
+                const span=Math.max(0,Math.abs(ent[v])/s-.41);
+                ent[v+1]+=s*(Math.min(span,1.04)*.34+span*lift*.95);
+              }
+            }
+          }
+          if(mob.wind>0)piece(-.25,.94,-2.31,.5,.5,.5,110);
+        }else if (kind === 'Ovelha') {
           // White fluffy body, grey face and four articulated black hooves.
           const wool=(mob.shorn||(mob.woolReady||0)>g.elapsed)?116:115;
           piece(-.42,.39,-.37,.84,.71,.78,wool);
@@ -1925,6 +1962,15 @@ const View = (() => {
         const scale=(boss?1.5:kind==='Vaca'?1.2:kind==='Ovelha'?1.08:
           kind==='Vigia de Cascalho'?1.15:kind==='Galinha'?.6:.85)*die*Voxel.farmScale(m);
         const color=m.hurt>0?'#efb169':col;
+        if(kind==='Draco Rubro'){
+          for(let j=-5;j<=5;j++){
+            const a=.38*j*scale;
+            drawSprite(m.x+r[0]*a,m.y+.9+Math.abs(a)*(.18+(settings.motion===false?0:.14*Math.sin(phase*5))),
+              m.z+r[2]*a,.47*scale,Math.abs(j)%2?'#cc533d':'#873849');
+          }
+          drawSprite(m.x,m.y+1.15,m.z,.91*scale,m.wind>0?'#ffe174':'#e06f43');
+          continue;
+        }
         if(kind==='Galinha'){
           drawSprite(m.x,m.y+.40*scale,m.z,.85*scale,color);
           drawSprite(m.x,m.y+.84*scale,m.z-.2,.42*scale,col);

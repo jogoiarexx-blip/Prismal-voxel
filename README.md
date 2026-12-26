@@ -1,3 +1,10 @@
+# Mundo Prisma v0.9.43 — Ilhas flutuantes
+
+- Toque na bússola ou pressione H e escolha o Ninho de Âmbar, da Névoa ou de Cristal. Voe até a altura indicada. Pouse, desmonte e toque no baú para recolher frutas, cristais e lâmpadas.
+- Na Sobrevivência fora do Pacífico, o Draco Rubro patrulha o ninho. Use Sopro ou C em até 16 blocos. Quando ele brilhar, desloque-se pelo menos dois blocos ou procure cobertura. Cada vitória fica salva. No Criativo e no Pacífico, as ilhas podem ser visitadas sem combate.
+- O jogo escolhe posições livres de edições na faixa de altura das ilhas. Se todas as posições de uma ilha estiverem ocupadas, ela fica de fora. As posições escolhidas e o conteúdo dos baús persistem entre sessões.
+- O jogo mantém no máximo um Draco Rubro ativo. Ele usa o mesmo lote de desenho e a mesma paleta das outras criaturas. Em partidas compartilhadas, o anfitrião aciona o combate aéreo.
+
 # Mundo Prisma v0.9.42 — Ninho de dragões
 
 - Abra o Ninho pelo botão de toque, pelo menu de pausa ou pela tecla L. Choque o ovo e jogue 30 segundos antes de cada uma das três refeições de Faísca. A primeira domestica o filhote. A última libera a nova montaria. Desmonte para alternar entre Faísca e Lúmen.
