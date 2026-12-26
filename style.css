@@ -2415,3 +2415,28 @@ body.touchgame #gamehud #quest {
   #touch .movecluster {left:5px;}
   body.lefty #touch .movecluster {left:auto;right:5px;}
 }
+
+#dialog[data-screen="nest"] {max-width:470px;}
+.nest-card {display:flex;align-items:center;gap:18px;padding:16px;background:linear-gradient(120deg,#302747,#152735);border:1px solid #8e749d;border-radius:14px;color:#fff4d9;}
+.nest-card svg {width:25%;max-width:92px;flex-shrink:0;}
+.nest-card div {flex:1;min-width:0;}
+.nest-card small,.nest-hint {color:#ffcf79;}
+.nest-card progress {width:100%;accent-color:#d3a8ff;height:10px;}
+.nest-card h3,.nest-card p {margin:5px 0;}
+#dialog[data-screen="nest"] > button {width:100%;margin-top:7px;}
+body.touchgame #touch[data-riding="false"] .touch-utilities {display:grid;grid-template-columns:repeat(4,auto);}
+#touch button[data-touch="breath"]:disabled {opacity:.7;}
+@media(max-width:360px){
+  #touch .touch-utilities {gap:3px;}
+  #touch .touch-utilities button {width:34px;min-width:34px;}
+}
+@media(max-height:480px) and (min-width:560px){
+  #dialog[data-screen="nest"] {max-width:680px;width:96vw;padding:14px 18px;display:grid;grid-template-columns:42% 1fr;gap:8px 14px;align-items:center;}
+  #dialog[data-screen="nest"]>.eyebrow {display:none;}
+  #dialog[data-screen="nest"] .dialogTitle {grid-column:1/-1;margin:0;padding-left:22px;}
+  #dialog[data-screen="nest"] .dialogTitle h2 {font-size:22px;margin:0;}
+  #dialog[data-screen="nest"] .nest-card {grid-column:1;grid-row:2/5;padding:10px;gap:8px;min-height:138px;}
+  #dialog[data-screen="nest"] .nest-card h3 {font-size:16px;}
+  #dialog[data-screen="nest"] p {font-size:13px;line-height:1.35;margin:0;}
+  #dialog[data-screen="nest"] > button {margin:0;min-height:42px;}
+}

@@ -1200,7 +1200,7 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.41',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.42',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
@@ -1238,6 +1238,31 @@
       btn('back', 'Voltar', 'secondary'),true);
     const area = $('#diagText'); area?.focus(); area?.select();
   }
+  function nestMenu(){
+    if(!g)return;
+    const n=g.nest, stage=n.stage, fruit=Game.count(g.inv,23);
+    const wait=Math.max(0,Math.ceil(n.ready-g.elapsed));
+    const labels=['Ovo da aurora','Filhote selvagem','Filhote domesticado','Jovem','Adulto'];
+    const action=['Chocar o ovo','Alimentar e domesticar','Alimentar e crescer','Alimentar até a fase adulta',
+      n.selected?'Escolher Lúmen':'Escolher Faísca'][stage];
+    const hint=g.networkGuest?'O anfitrião cuida do ninho neste mundo.':
+      stage===4&&g.p.riding?'Pouse e desmonte antes de trocar de dragão.':
+      wait?'Volte ao jogo por mais '+wait+' s para alimentar Faísca.':
+      stage>0&&stage<4&&!g.creative&&!fruit?'Quebre folhas para encontrar frutas silvestres.':'';
+    const art=stage?['..y.....y..','..py...yp..','..ppppppp..','.ppppppppp.','.pkkpppkkp.','.pykpppkyp.','..ppwwwpp..','p..wwwww..p','pp..ppp..pp','ypppppppppy','..kkyyykk..']:
+      ['....ppp....','...pwwpp...','..pwwpppp..','..pppppyy..','.pppyyyppp.','.pyypppppp.','.ppppppwpp.','.ppwpppppp.','..ppppppp..','kyyyyyyyyyk','.kkkkkkkkk.'];
+    if(stage>=2)art[6]='..ppywypp..';
+    if(stage>=3){art[7]='py.wwwww.yp';art[8]='pppypppyppp';}
+    if(stage===4){art[0]='.yy.....yy.';art[1]='.ppy...ypp.';art[3]='ypppppppppy';}
+    const colors={p:'#bc94ff',w:'#fff2ce',y:'#ffbc50',k:'#302347'};
+    const pixels=art.map((line,y)=>[...line].map((c,x)=>colors[c]?'<rect x="'+x+'" y="'+y+'" width="1" height="1" fill="'+colors[c]+'"/>':'').join('')).join('');
+    panel('nest','Ninho de dragões',
+      '<div class="nest-card"><svg aria-hidden="true" viewBox="0 0 11 11" shape-rendering="crispEdges">'+pixels+'</svg><div><small>FAÍSCA · '+stage+'/4</small><h3>'+labels[stage]+'</h3>'+
+      '<progress max="4" value="'+stage+'"></progress><p>Montaria atual · '+(n.selected?'Faísca':'Lúmen')+'</p></div></div>'+
+      '<p>'+(stage===4?'Faísca já pode voar com você. Use o sopro para atacar inimigos em até 16 blocos.':
+      'Após a eclosão, alimente Faísca três vezes, com 30 segundos de jogo entre as refeições. '+(g.creative?'No Criativo, o alimento é grátis.':'Cada refeição custa uma fruta silvestre. Você tem '+fruit+'.'))+'</p>'+
+      (hint?'<p class="nest-hint">'+hint+'</p>':btn('dragon-care',action,'primary'))+btn('resume','Voltar ao jogo'));
+  }
   function pauseMenu() {
     if (!g) return;
     panel(
@@ -1255,6 +1280,7 @@
         '</p></div>' +
         '<div class="pause-grid"><div class="pause-actions">' +
         btn('resume', icon('play') + 'Voltar ao jogo', 'primary') +
+        btn('nest', '◈ Ninho de dragões') +
         btn('opgame', icon('gear') + 'Opções') +
         btn('guidegame', icon('book') + 'Guia de campo') +
         btn('housemenu', '◇ Navegar: casa e objetivos') +
@@ -1403,7 +1429,8 @@
         ['Olhar', 'Mouse / setas'],
         ['Alternar câmera', 'V'],
         ['Diário da expedição', 'J'],
-        ['Montar Lúmen / desmontar no chão', 'X'],
+        ['Ninho de dragões / sopro em voo', 'L / C'],
+        ['Montar / desmontar no chão', 'X'],
         ['Subir / descer em voo', 'Espaço / Shift'],
         ['Pular ou nadar', 'Espaço'],
         ['Correr / agachar', 'Ctrl / Shift'],
@@ -1475,6 +1502,7 @@
       case 'bag':
       case 'build':
       case 'chest':
+      case 'nest':
       case 'house':
       case 'pause':
         return resume();
@@ -1953,6 +1981,11 @@
       pad.querySelector('[data-touch="crouch"]').setAttribute('aria-pressed',String(g.touchCrouch));
       jumpButton.setAttribute('aria-label',riding?'Subir':'Pular ou nadar');
     }
+    const breath=pad.querySelector('[data-touch="breath"]');
+    const recharge=Math.max(0,Math.ceil(g.breathReady-g.elapsed));
+    breath.hidden=!riding||g.networkGuest;
+    breath.disabled=recharge>0;
+    breath.querySelector('small').textContent=recharge?recharge+' s':'Sopro';
     $('#touchJumpLabel').textContent = riding?'Subir':g.swimming ? 'Nadar' : 'Pular';
     const active = g.inv[g.selected];
     const rotation = active && [49, 57, 69, 46, 167].includes(active.b) && g.buildRotation
@@ -2039,12 +2072,13 @@
         Math.floor(g.bag.y) +
         ', ' +
         Math.floor(g.bag.z);
-    if(riding)task=touch?'Segure Subir ou Descer · Pouse para desmontar':'Espaço sobe · Shift desce · X desmonta no chão';
-    $('#quest').innerHTML = '<small>' + (riding?'LÚMEN':g.creative ? 'CRIATIVO' : 'GUIA DE CAMPO') + '</small>' + task;
+    if(riding)task=touch?'Segure Subir ou Descer · Pouse para desmontar':'Espaço sobe · Shift desce · X desmonta'+
+      (g.networkGuest?'':recharge?' · Sopro em '+recharge+' s':' · C sopro');
+    $('#quest').innerHTML = '<small>' + (riding?(g.nest.selected?'FAÍSCA':'LÚMEN'):g.creative ? 'CRIATIVO' : 'GUIA DE CAMPO') + '</small>' + task;
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.41 · ' +
+        'PRISMA 0.9.42 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +
@@ -2156,6 +2190,12 @@
         break;
       case 'newworld':
         newWorld('worlds');
+        break;
+      case 'nest':
+        nestMenu();
+        break;
+      case 'dragon-care':
+        if(g&&screen==='nest'){g.careDragon();nestMenu();}
         break;
       case 'resume':
         resume();
@@ -2503,6 +2543,12 @@
       case 'KeyR':
         g.use();
         break;
+      case 'KeyL':
+        nestMenu();
+        break;
+      case 'KeyC':
+        if(g.dragonBreath())hud();
+        break;
       case 'KeyX':
         g.toggleRide();hud();
         break;
@@ -2618,7 +2664,9 @@
       Sound.start();
       try { b.setPointerCapture(e.pointerId); } catch {}
       b.classList.add('pressed');
-      if(code==='ride'){
+      if(code==='nest')return;
+      else if(code==='breath'){if(g.dragonBreath()){haptic(25);hud();}}
+      else if(code==='ride'){
         if(g.toggleRide()){
           g.resetMining();
           buildingPointer=null;

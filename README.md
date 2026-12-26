@@ -1,3 +1,10 @@
+# Mundo Prisma v0.9.42 — Ninho de dragões
+
+- Abra o Ninho pelo botão de toque, pelo menu de pausa ou pela tecla L. Choque o ovo e jogue 30 segundos antes de cada uma das três refeições de Faísca. A primeira domestica o filhote. A última libera a nova montaria. Desmonte para alternar entre Faísca e Lúmen.
+- Cada refeição usa uma fruta silvestre na Sobrevivência. Quebre blocos de folhas para coletar mais. O Criativo dispensa frutas. O estágio e o tempo restante ficam salvos no mundo.
+- Use Sopro ou C enquanto estiver montado. O ataque atinge o primeiro inimigo na mira em até 16 blocos, causa 5 pontos de dano e recarrega em 3 segundos. Não destrói blocos e preserva animais pacíficos.
+- Em partidas compartilhadas, apenas o anfitrião controla o ninho e o sopro. A aparência do dragão é local e o filhote acompanha o jogador em terceira pessoa no WebGL.
+
 # Mundo Prisma v0.9.41 — Lúmen, dragão do crepúsculo
 
 - Em espaço aberto, toque em Montar ou pressione X. Lúmen está disponível desde o início no Criativo e na Sobrevivência. A câmera acompanha o voo e volta à preferência anterior ao desmontar.

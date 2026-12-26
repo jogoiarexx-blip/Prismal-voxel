@@ -1203,6 +1203,11 @@ const View = (() => {
         const flap=Math.sin(animationTime*(g.vy>0?6:3.6));
         const sweep=Math.sin(animationTime*2.1);
         function part(x,h,z,w,t,d,id=112){
+          if(g.nest?.selected){
+            if(id===112)id=117;
+            else if(id===108||id===109)id=114;
+            else if(id===111)id=110;
+          }
           box(ent,x-w/2,y+h,z-d/2,w,t,d,id);
         }
         part(0,.35,0,.88,.64,1.72);
@@ -1304,6 +1309,24 @@ const View = (() => {
         }
       }
       if(third) explorerAvatar({...g.p,crouch:g.crouch});
+      // A small companion uses the same entity buffer, with no extra simulation.
+      if(third&&g.nest?.stage>=2&&!g.nest.selected){
+        const s=[0,0,.48,.68,.86][g.nest.stage], offset=g.p.riding?2.25:1.04;
+        const x=g.p.x+r[0]*offset,z=g.p.z+r[2]*offset;
+        const y=g.p.y+1.45+.1*Math.sin(animationTime*3);
+        const wing=.21*Math.sin(animationTime*6);
+        function hatchling(a,b,c,w,h,d,id){
+          box(ent,x+a*s,y+b*s,z+c*s,w*s,h*s,d*s,id);
+        }
+        hatchling(-.24,0,-.24,.48,.38,.5,117);
+        hatchling(-.2,.3,-.2,.4,.36,.4,114);
+        hatchling(-.08,-.15,-.08,.16,.21,.16,110);
+        for(const side of [-1,1]){
+          hatchling(side*.16-.05,.61,-.05,.1,.18,.1,110);
+          hatchling(side*.43-.23,.21+wing*.45,-.16,.46,.1,.34,114);
+          hatchling(side*.73-.1,.21+wing,-.12,.2,.08,.24,110);
+        }
+      }
       if(g.remotePlayer?.active) explorerAvatar(g.remotePlayer,true);
       // Each creature has its own lightweight voxel anatomy and patterned palette.
       // No GLB models, image atlases or additional draw calls are necessary.

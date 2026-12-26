@@ -97,6 +97,11 @@ const Game = (() => {
       this.time = rec.time;
       this.day = rec.day || 1;
       this.elapsed = rec.elapsed;
+      // Missing in older saves. All deadlines use active world time.
+      const nest=rec.nest, stage=Number.isInteger(nest?.stage)?clip(nest.stage,0,4):0;
+      this.nest={stage,selected:stage===4&&nest?.selected===true,
+        ready:this.elapsed+clip(Number(nest?.remaining)||0,0,30)};
+      this.breathReady=0;
       this.edits = rec.edits || {};
       this.sites = rec.sites || Voxel.planRuins(this.seed, this.edits, this.p, this.generator);
       this.seals = rec.seals || [false, false, false];
@@ -616,6 +621,52 @@ const Game = (() => {
         if (solid(this.get(x,h,z)) && !(forMob && (this.get(x,h,z)===55 || Voxel.farmGate(this.get(x,h,z)))) && this.get(x,h+1,z)!==7) return h+1;
       return null;
     }
+    careDragon() {
+      const n=this.nest;
+      if(this.networkGuest||this.elapsed<n.ready)return false;
+      if(n.stage===4){
+        if(this.p.riding)return false;
+        n.selected=!n.selected;
+      }else{
+        if(n.stage>0&&!this.creative){
+          if(!count(this.inv,23))return false;
+          cost(this.inv,23,1);
+        }
+        n.stage++;
+        n.ready=this.elapsed+(n.stage<4?30:0);
+      }
+      this.changed();
+      return true;
+    }
+    dragonBreath() {
+      if(!this.p.riding||this.networkGuest||this.elapsed<this.breathReady)return false;
+      const eye=this.eye(), d=View.basis(this.p).f;
+      const wall=Voxel.ray((x,y,z)=>this.get(x,y,z,true),eye,d,16);
+      let end=wall?.dist??16, victim=null;
+      for(const m of this.mobs){
+        if(m.hp<=0||m.dying||!['Raspejante','Zumbi','Vigia de Cascalho','Guardião Prisma'].includes(m.kind))continue;
+        const boss=m.kind==='Guardião Prisma';
+        const x=m.x-eye[0], y=m.y+(boss?1.1:m.kind==='Raspejante'?.45:.88)-eye[1], z=m.z-eye[2];
+        const along=x*d[0]+y*d[1]+z*d[2];
+        if(along<=0||along>=end||x*x+y*y+z*z-along*along>(boss?1.65:.66))continue;
+        // Check the target itself too, so aim tolerance cannot reach around a corner.
+        const length=Math.hypot(x,y,z);
+        if(Voxel.ray((a,b,c)=>this.get(a,b,c,true),eye,[x/length,y/length,z/length],length))continue;
+        end=along;victim=m;
+      }
+      this.breathReady=this.elapsed+3;
+      if(victim)this.strikeMob(victim,5,this.p.x,this.p.z);
+      if(this.settings.motion!==false){
+        const steps=Math.min(14,Math.ceil(end));
+        for(let i=1;i<=steps;i++){
+          const t=end*i/steps;
+          this.fragments.push({x:eye[0]+d[0]*t,y:eye[1]+d[1]*t,z:eye[2]+d[2]*t,
+            b:i%2?110:this.nest.selected?114:111,life:.22,vx:0,vy:1,vz:0});
+        }
+      }
+      this.notify(victim?'Sopro • '+victim.kind:'Sopro lançado');
+      return true;
+    }
     toggleRide() {
       const p=this.p;
       if(p.riding){
@@ -636,7 +687,7 @@ const Game = (() => {
       p.riding=!p.riding;
       this.rideFirst=this.touchDown=this.touchCrouch=this.fly=false;
       this.vy=0;
-      this.notify(p.riding?'Lúmen • Dragão do crepúsculo':'Você desmontou');
+      this.notify(p.riding?(this.nest?.selected?'Faísca • Dragão da aurora':'Lúmen • Dragão do crepúsculo'):'Você desmontou');
       return true;
     }
     physics(dt) {
@@ -2090,6 +2141,8 @@ const Game = (() => {
         generator: this.generator,
         saved: Date.now(),
         p: this.p,
+        nest:{stage:this.nest.stage,selected:this.nest.selected,
+          remaining:Math.max(0,this.nest.ready-this.elapsed)},
         inv: this.inv,
         selected: this.selected,
         time: this.time,
