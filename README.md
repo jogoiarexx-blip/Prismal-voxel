@@ -1,3 +1,11 @@
+# Mundo Prisma v0.9.45 — Voo dos dragões
+
+- Avance com **W** ou com o direcional. Para mergulhar, mantenha **Shift** ou **Descer** enquanto avança. A descida desacelera perto do chão.
+- Para ativar o turbo, avance segurando **Ctrl** ou toque em **Turbo** no celular enquanto avança. A carga cheia dura 4 segundos. Depois de esgotar a energia, recupere 40% para reativar. Mergulhar sem turbo acelera a recarga.
+- Cada dragão evolui pela distância horizontal percorrida no ar. Acompanhe o progresso no **Ninho**. O mundo salva a evolução do jogador local ou anfitrião. Convidados não acumulam distância.
+- Aos **150 m** o turbo dura 6 segundos. Aos **400 m** o intervalo do sopro cai de 3 para 2,2 segundos. Aos **800 m**, Lúmen acelera de 16 para 21 blocos/s no turbo e Faísca pode soprar a cada 1,6 segundo.
+- As asas se dobram no mergulho, as patas se recolhem e o cavaleiro acompanha a inclinação da montaria. O Draco Rubro também ganhou uma animação de ataque.
+
 # Mundo Prisma v0.9.44 — Oclusão no WebGL
 
 - A opção **Ocultar regiões e criaturas encobertas** vem ligada. O jogo compara os limites de cada lote de terreno e de cada criatura com superfícies sólidas que estão entre eles e a câmera. Se houver dúvida, mantém o desenho. Folhas animadas, vidro e água não servem de barreira.

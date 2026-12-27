@@ -109,9 +109,9 @@ const View = (() => {
     if (g.p.riding ? g.rideFirst : !settings.thirdPerson) return { ...axes, eye, third: false };
     // Sweep the near plane as well as its center. A ray through the center
     // alone lets the corners of the camera slip inside a wall.
-    const chase=6.35*Math.min(1.65,Math.max(1,.76/aspect));
+    const chase=7.4*Math.min(1.65,Math.max(1,.76/aspect));
     const offset = axes.f.map(
-      (n, i) => g.p.riding ? -chase*n+1.35*axes.u[i]+Math.min(1,aspect)*axes.r[i] :
+      (n, i) => g.p.riding ? -chase*n+1.02*axes.u[i]+Math.min(1,aspect)*axes.r[i] :
         -(settings.recuo || 3.7) * n + 0.82 * axes.r[i] + 0.5 * axes.u[i],
     );
     const max = Math.hypot(...offset),
@@ -1323,8 +1323,15 @@ const View = (() => {
       ent.length = 0;
       // Lúmen. Local coordinates share the rider's yaw and entity batch.
       function dragon(y){
-        const flap=Math.sin(animationTime*(g.vy>0?6:3.6));
-        const sweep=Math.sin(animationTime*2.1);
+        const phase=settings.motion===false?0:g.wingPhase??animationTime*3.6;
+        const dive=g.divePose||0,boost=g.boostPose||0,fold=.52*dive+.19*boost;
+        const beat=Math.sin(phase)*(1-.84*dive-.31*boost);
+        const tipBeat=Math.sin(phase-.87)*(1-.84*dive-.31*boost);
+        const sweep=Math.sin(animationTime*2.1)*(1-fold);
+        const solar=g.nest?.selected, glow=solar?110:111;
+        const jaw=settings.motion===false?0:Math.max(0,1-(g.elapsed-(g.lastBreath??-1))/.42);
+        const tuck=Math.min(1,(g.moveSpeed||0)/8);
+
         function part(x,h,z,w,t,d,id=112){
           if(g.nest?.selected){
             if(id===112)id=117;
@@ -1338,41 +1345,55 @@ const View = (() => {
         part(0,.9,0,.72,.14,.62,113);
         part(0,.63,-.95,.55,.59,.68);
         part(0,1.01,-1.43,.87,.48,.76);
-        part(0,.97,-1.92,.62,.27,.4,109);
+        part(0,1.09,-1.92,.62,.17,.46,109);
+        part(0,.94-.15*jaw,-1.9,.55,.14,.47,jaw>.2?glow:112);
         part(0,1.48,-1.47,.13,.2,.23,110);
         for(const s of [-1,1]){
           part(.41*s,1.22,-1.65,.095,.13,.23,111);
           part(.32*s,1.43,-1.15,.13,.25,.36,113);
-          part(.38*s,1.61,-.99,.095,.2,.21,110);
+          part(.38*s,1.61,-.99,.095,solar?.36:.19,solar?.21:.47,glow);
+          part(.43*s,1.12,-1.14,.17,.15,.49,109);
           for(const z of [-.54,.55]){
-            part(.35*s,.1,z,.24,.46,.32);
-            part(.35*s,.02,z-.07,.25,.14,.41,109);
+            part(.35*s,.1+.17*tuck,z+.12*tuck,.24,.46-.12*tuck,.32);
+            part(.35*s,.02+.2*tuck,z-.07+.23*tuck,.25,.14,.41,109);
           }
           // A swept leading edge and scalloped membrane flex about the shoulder.
           for(let j=0;j<5;j++){
             const span=.38+j*.48;
             const h=.79;
             const edge=-.54-.17*Math.min(j,2)+Math.max(0,j-2)*.38;
-            const length=[1.39,1.22,1.52,1.09,.65][j];
+            const length=(solar?[1.2,1.55,1.13,1.34,.78]:[1.39,1.22,1.52,1.09,.65])[j];
             const first=ent.length;
             part(s*(span+.24),h,edge+length/2,.49,.08,length,j%2?108:109);
             part(s*(span+.24),h+.03,edge,.49,.12,.18);
-            part(s*(span+.44),h+.015,edge+length*.52,.085,.09,length,112);
+            if(j%2===0)part(s*(span+.44),h+.015,edge+length*.52,.085,.09,length,112);
             if(j===2||j===4)part(s*(span+.24),h+.03,edge+length,.39,.06,.15,111);
             for(let i=first;i<ent.length;i+=6){
-              const along=Math.abs(ent[i])-.38;
-              ent[i+1]+=Math.min(along,1.2)*.31+along*(.12+.27*flap)-.08*along*along;
+              const along=Math.max(0,Math.abs(ent[i])-.38);
+              const elbow=Math.min(along,1.15),tip=along-elbow;
+              // Flex the outer wing slightly behind the shoulder beat.
+              ent[i]+=s*along*(.14-fold);
+              ent[i+1]+=elbow*(.34+.39*beat)+tip*(-.18+.4*tipBeat)+dive*along*.11;
+              ent[i+2]+=along*(.07+fold*.76)+(solar?.11:0)*tip;
+
             }
           }
         }
+        const tail=ent.length;
         for(let j=0;j<5;j++){
-          const width=.54-.09*j, x=sweep*j*j*.018;
+          const width=.54-.09*j, x=0;
           part(x,.48+.035*j,.96+j*.36,width,width*.75,.43);
           part(x,.48+.035*j+width*.74,.96+j*.36,.085,.09,.19,111);
         }
         for(const s of [-1,1]){
-          part(sweep*.29+s*.14,.64,2.49,.2,.095,.49,108);
-          part(sweep*.29+s*.28,.68,2.69,.13,.08,.36,110);
+          part(s*.14,.64,2.49,.24,.095,.49,108);
+          part(s*.28,.68,2.69,.15,.08,solar?.58:.36,glow);
+        }
+        const curl=Math.cos(animationTime*2.1)*(settings.motion===false?0:.055);
+        for(let i=tail;i<ent.length;i+=6){
+          const t=Math.max(0,ent[i+2]-.8);
+          ent[i]+=t*t*(sweep*.105-(settings.motion===false?0:g.bank||0)*.19);
+          ent[i+1]+=t*t*curl;
         }
       }
       // Explorer model shared by local 3rd person and the remote P2P player.
@@ -1425,10 +1446,22 @@ const View = (() => {
             box(ent,.31,y+(.80+bop-wave-swing)*h,-.22,.24,.14*h,.12,head);
           }
         }
+        // Use one transform for the saddle, rider and mount.
+        const roll=mounted&&settings.motion!==false?g.bank||0:0;
+        const pitch=mounted?((g.divePose||0)*.53+(g.boostPose||0)*.08):0;
+        const cr=Math.cos(roll),sr=Math.sin(roll),cp=Math.cos(pitch),sp=Math.sin(pitch);
+        const cy=Math.cos(yaw),sy=Math.sin(yaw);
         for(let i=start;i<ent.length;i+=6){
-          const xx=ent[i],zz=ent[i+2];
-          ent[i]=x+xx*Math.cos(yaw)-zz*Math.sin(yaw);
-          ent[i+2]=z+xx*Math.sin(yaw)+zz*Math.cos(yaw);
+          let xx=ent[i],zz=ent[i+2];
+          if(mounted){
+            const h=ent[i+1]-p.y-.9;
+            const up=h*cr+xx*sr;
+            xx=xx*cr-h*sr;
+            ent[i+1]=p.y+.9+up*cp+zz*sp;
+            zz=zz*cp-up*sp;
+          }
+          ent[i]=x+xx*cy-zz*sy;
+          ent[i+2]=z+xx*sy+zz*cy;
         }
       }
       if(third) explorerAvatar({...g.p,crouch:g.crouch});
@@ -1503,13 +1536,15 @@ const View = (() => {
         if(kind==='Draco Rubro'){
           const glow=mob.wind>0?110:23;
           const lift=settings.motion===false?.14:Math.sin(t*5)*.29;
+          const flare=mob.wind>0?.28:0;
           piece(-.48,.54,-.73,.96,.82,1.3,65);
           piece(-.38,.62,.46,.76,.56,.66,117);
           piece(-.25,.73,1,.5,.34,.71,65);
           piece(-.11,.78,1.64,.22,.23,.62,110);
           piece(-.36,.88,-1.16,.72,.62,.68,65);
           piece(-.48,1.04,-1.72,.96,.66,.77,23);
-          piece(-.33,.94,-2.03,.66,.35,.42,glow);
+          piece(-.33,1.04,-2.03,.66,.25,.42,glow);
+          piece(-.29,.9-flare*.5,-2,.58,.14,.46,65);
           eyes(1.36,1.75,110,.3,.15);
           for(const sign of [-1,1]){
             piece(sign*.33-.085,1.66,-1.27,.17,.46,.24,113);
@@ -1524,7 +1559,9 @@ const View = (() => {
               if(j===3)piece(left,h+.12,z+.17,.51,.09,.28,glow);
               for(let v=first;v<ent.length;v+=6){
                 const span=Math.max(0,Math.abs(ent[v])/s-.41);
-                ent[v+1]+=s*(Math.min(span,1.04)*.34+span*lift*.95);
+                ent[v+1]+=s*(Math.min(span,1.04)*.34+span*(lift*.95+flare));
+                ent[v+2]+=span*.12*s;
+
               }
             }
           }
@@ -2044,10 +2081,11 @@ const View = (() => {
       };
       if (third) {
         if(g.p.riding){
-          const flap=.12+.23*Math.sin(phase*3.6);
+          const fold=(g.divePose||0)*.52+(g.boostPose||0)*.19;
+          const flap=.12+.23*Math.sin(settings.motion===false?0:g.wingPhase??phase*3.6)*(1-fold);
           for(let j=-9;j<=9;j++){
-            const a=j*.26;
-            drawSprite(g.p.x+r[0]*a,g.p.y+.69+Math.abs(a)*flap,g.p.z+r[2]*a,.32,Math.abs(j)===9?'#50efd4':'#25344b');
+            const a=j*.26*(1-fold);
+            drawSprite(g.p.x+r[0]*a,g.p.y+.69+Math.abs(a)*flap,g.p.z+r[2]*a,.32,g.nest?.selected?(Math.abs(j)===9?'#ffe174':'#b49fe7'):(Math.abs(j)===9?'#50efd4':'#25344b'));
           }
           for(let j=0;j<8;j++)drawSprite(g.p.x-Math.sin(g.p.yaw)*j*.27,g.p.y+.61,
             g.p.z+Math.cos(g.p.yaw)*j*.27,.75-j*.08,j===7?'#ffe174':'#25344b');

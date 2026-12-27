@@ -102,6 +102,10 @@ const Game = (() => {
       this.nest={stage,selected:stage===4&&nest?.selected===true,
         ready:this.elapsed+clip(Number(nest?.remaining)||0,0,30)};
       this.breathReady=0;
+      this.flightMeters=[0,1].map(i=>clip(Number(rec.flightMeters?.[i])||0,0,800));
+      this.energy=clip(Number.isFinite(rec.energy)?rec.energy:1,0,1);
+      this.tired=this.energy<=0||(rec.tired===true&&this.energy<.4);
+      this.resetFlight();
       this.edits = rec.edits || {};
       this.sites = rec.sites || Voxel.planRuins(this.seed, this.edits, this.p, this.generator);
       this.seals = rec.seals || [false, false, false];
@@ -651,6 +655,40 @@ const Game = (() => {
       this.changed();
       return true;
     }
+    get dragonIndex(){return this.nest?.selected?1:0;}
+    get flightLevel(){
+      const m=this.flightMeters?.[this.dragonIndex]||0;
+      return m>=800?4:m>=400?3:m>=150?2:1;
+    }
+    resetFlight(){
+      this.diving=this.turbo=this.touchSprint=false;
+      this.divePose=this.bank=this.boostPose=this.wingPhase=0;
+      this.lastHeading=this.p.yaw;
+    }
+    flightStep(dt,forward,side,sprint,down,wet){
+      const p=this.p, level=this.flightLevel;
+      // Brake before touchdown. Recheck the floor after horizontal movement too.
+      const airborne=!wet&&!this.bounds(p.x,p.y-.1,p.z,.1);
+      this.diving=airborne&&down&&!this.keys.has('Space')&&forward>.55&&
+        !this.bounds(p.x,p.y-2,p.z,2);
+      this.energy??=1;
+      if(this.energy>=.4)this.tired=false;
+      this.turbo=airborne&&sprint&&forward>.15&&!this.tired&&this.energy>0;
+      if(this.turbo){
+        this.energy=Math.max(0,this.energy-dt/(level>=2?6:4));
+        if(this.energy<=0){this.tired=true;this.touchSprint=false;}
+      }else this.energy=Math.min(1,this.energy+dt*(this.diving?.28:.16));
+      const turn=p.yaw-(this.lastHeading??p.yaw);
+      this.lastHeading=p.yaw;
+      const lean=clip(-Math.sin(turn)*9-side*.29,-.54,.54);
+      const smooth=1-Math.exp(-dt*8);
+      this.bank=((this.bank||0)*(1-smooth))+lean*smooth;
+      this.divePose=(this.divePose||0)*(1-smooth)+Number(this.diving)*smooth;
+      this.boostPose=(this.boostPose||0)*(1-smooth)+Number(this.turbo)*smooth;
+      this.wingPhase=((this.wingPhase||0)+dt*(this.vy>0?6.4:this.turbo?5.6:3.6))%(Math.PI*2);
+      if(this.turbo)return level===4&&!this.dragonIndex?21:16;
+      return this.diving?12:sprint?10:7;
+    }
     dragonBreath() {
       if(!this.p.riding||this.networkGuest||this.elapsed<this.breathReady)return false;
       const eye=this.eye(), d=View.basis(this.p).f;
@@ -667,7 +705,9 @@ const Game = (() => {
         if(Voxel.ray((a,b,c)=>this.get(a,b,c,true),eye,[x/length,y/length,z/length],length))continue;
         end=along;victim=m;
       }
-      this.breathReady=this.elapsed+3;
+      const level=this.flightLevel;
+      this.breathReady=this.elapsed+(level===4&&this.dragonIndex?1.6:level>=3?2.2:3);
+      this.lastBreath=this.elapsed;
       if(victim)this.strikeMob(victim,5,this.p.x,this.p.z);
       if(this.settings.motion!==false){
         const steps=Math.min(14,Math.ceil(end));
@@ -698,6 +738,7 @@ const Game = (() => {
         this.grounded=false;
       }
       p.riding=!p.riding;
+      this.resetFlight();
       this.rideFirst=this.touchDown=this.touchCrouch=this.fly=false;
       this.vy=0;
       this.notify(p.riding?(this.nest?.selected?'Faísca • Dragão da aurora':'Lúmen • Dragão do crepúsculo'):'Você desmontou');
@@ -729,8 +770,11 @@ const Game = (() => {
       this.swimming = wet && !p.riding && !this.fly;
       const nearSurface = wet && this.get(px, Math.floor(p.y + 1.1), pz) !== 7;
       let sprint = keys.has('ControlLeft') || keys.has('ControlRight') || this.touchSprint;
+      const down=!!(this.touchDown||keys.has('ShiftLeft')||keys.has('ShiftRight'));
+      const rideSpeed=p.riding?this.flightStep(dt,forward,side,sprint,down,wet):0;
+      if(!p.riding&&this.energy<1)this.energy=Math.min(1,this.energy+dt*.16);
       let speed =
-        ((p.riding ? (sprint ? 10 : 7) : this.fly ? 7 : wet ? 2.9 : this.crouch ? 2 : sprint ? 6 : 4.3) * dt) /
+        ((p.riding ? rideSpeed : this.fly ? 7 : wet ? 2.9 : this.crouch ? 2 : sprint ? 6 : 4.3) * dt) /
         Math.max(1,Math.hypot(forward, side));
       const dx = (forward * Math.sin(p.yaw) + side * Math.cos(p.yaw)) * speed,
         dz = (-forward * Math.cos(p.yaw) + side * Math.sin(p.yaw)) * speed;
@@ -768,8 +812,8 @@ const Game = (() => {
         this.autoJumpCool = 0.46;
       }
       if (p.riding) {
-        const down=this.touchDown||keys.has('ShiftLeft')||keys.has('ShiftRight');
-        this.vy=5*(Number(keys.has('Space'))-Number(down));
+        if(this.diving&&this.bounds(p.x,p.y-2,p.z,2))this.diving=false;
+        this.vy=this.diving?-12:5*(Number(keys.has('Space'))-Number(down));
         if(this.vy>0 && p.y+this.vy*dt>Voxel.H-3)this.vy=0;
       } else if (this.fly) {
         this.vy = keys.has('Space') ? 6 : keys.has('ShiftLeft') || keys.has('ShiftRight') ? -6 : 0;
@@ -803,6 +847,15 @@ const Game = (() => {
         }
       }
       const moved=Math.hypot(p.x-xBefore,p.z-zBefore);
+      if(p.riding&&moved>0&&!wet&&this.flightMeters&&!this.networkGuest&&
+          !this.bounds(p.x,p.y-.1,p.z,.1)){
+        const i=this.dragonIndex,before=this.flightLevel;
+        this.flightMeters[i]=Math.min(800,this.flightMeters[i]+moved);
+        if(this.flightLevel!==before){
+          this.notify((i?'Faísca':'Lúmen')+' • Nível '+this.flightLevel+' alcançado!');
+          this.changed();
+        }
+      }
       const actualSpeed=dt>0?moved/dt:0;
       this.moveSpeed+=(actualSpeed-this.moveSpeed)*(1-Math.exp(-dt*12));
       if(moved>0.001)this.walkCycle+=moved*10.5;
@@ -2134,6 +2187,7 @@ const Game = (() => {
     }
     respawn(why) {
       this.p.riding=this.rideFirst=this.touchDown=false;
+      this.resetFlight();
       let p = this.p;
       if (!this.creative && this.meta.difficulty !== 'peaceful') {
         if (this.bag)
@@ -2228,6 +2282,7 @@ const Game = (() => {
         goals: this.goals,
         sites: this.sites,
         skyLayout:this.skyLayout,skyWins:this.skyWins,
+        flightMeters:this.flightMeters,energy:this.energy,tired:this.tired,
         plots: this.plots,
         bed: this.bed,
         house: this.house,

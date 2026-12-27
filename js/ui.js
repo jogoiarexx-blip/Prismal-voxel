@@ -1207,7 +1207,7 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.44',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.45',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
@@ -1264,11 +1264,18 @@
     if(stage===4){art[0]='.yy.....yy.';art[1]='.ppy...ypp.';art[3]='ypppppppppy';}
     const colors={p:'#bc94ff',w:'#fff2ce',y:'#ffbc50',k:'#302347'};
     const pixels=art.map((line,y)=>[...line].map((c,x)=>colors[c]?'<rect x="'+x+'" y="'+y+'" width="1" height="1" fill="'+colors[c]+'"/>':'').join('')).join('');
+    const level=g.flightLevel,meters=Math.floor(g.flightMeters[g.dragonIndex]);
+    const skill=['','Fôlego • turbo de 6 s','Sopro rápido • recarga de 2,2 s',
+      n.selected?'Chama solar • recarga de 1,6 s':'Vento lunar • turbo de 21 m/s'];
+    const training='<div class="training"><b>'+(n.selected?'Faísca':'Lúmen')+' · Nível '+level+'</b>'+
+      '<progress max="800" value="'+meters+'"></progress><small>'+
+      (level===4?'Dominado · '+skill[3]:meters+' / '+[0,150,400,800][level]+' m para '+skill[level])+
+      '</small></div>';
     panel('nest','Ninho de dragões',
       '<div class="nest-card"><svg aria-hidden="true" viewBox="0 0 11 11" shape-rendering="crispEdges">'+pixels+'</svg><div><small>FAÍSCA · '+stage+'/4</small><h3>'+labels[stage]+'</h3>'+
       '<progress max="4" value="'+stage+'"></progress><p>Montaria atual · '+(n.selected?'Faísca':'Lúmen')+'</p></div></div>'+
-      '<p>'+(stage===4?'Faísca já pode voar com você. Use o sopro para atacar inimigos em até 16 blocos.':
-      'Após a eclosão, alimente Faísca três vezes, com 30 segundos de jogo entre as refeições. '+(g.creative?'No Criativo, o alimento é grátis.':'Cada refeição custa uma fruta silvestre. Você tem '+fruit+'.'))+'</p>'+
+      '<div>'+training+'<p>'+(stage===4?'Faísca já pode voar com você. Use o sopro para atacar inimigos em até 16 blocos.':
+      'Após a eclosão, alimente Faísca três vezes, com 30 segundos de jogo entre as refeições. '+(g.creative?'No Criativo, o alimento é grátis.':'Cada refeição custa uma fruta silvestre. Você tem '+fruit+'.'))+'</p></div>'+
       (hint?'<p class="nest-hint">'+hint+'</p>':btn('dragon-care',action,'primary'))+btn('resume','Voltar ao jogo'));
   }
   function pauseMenu() {
@@ -1439,6 +1446,8 @@
         ['Olhar', 'Mouse / setas'],
         ['Alternar câmera', 'V'],
         ['Diário da expedição', 'J'],
+        ['Turbo em voo', 'Ctrl + avançar'],
+        ['Mergulho aéreo', 'Shift + avançar'],
         ['Ilhas flutuantes', 'H → escolha um ninho'],
         ['Ninho de dragões / sopro em voo', 'L / C'],
         ['Montar / desmontar no chão', 'X'],
@@ -1985,6 +1994,7 @@
     const riding=!!g.p.riding, pad=$('#touch');
     if(pad.dataset.riding!==String(riding)){
       pad.dataset.riding=String(riding);
+      $('#itemname').style.visibility=riding?'hidden':'';
       const ride=pad.querySelector('[data-touch="ride"]');
       ride.textContent=riding?'Desmontar':'Montar';
       ride.setAttribute('aria-pressed',String(riding));
@@ -1992,6 +2002,9 @@
       pad.querySelector('[data-touch="crouch"]').setAttribute('aria-pressed',String(g.touchCrouch));
       jumpButton.setAttribute('aria-label',riding?'Subir':'Pular ou nadar');
     }
+    const sprint=pad.querySelector('[data-touch="sprint"]');
+    sprint.textContent=riding?(g.tired&&g.energy<.4?'Recarga':'⚡ Turbo'):'⚡ Correr';
+    sprint.setAttribute('aria-pressed',String(g.touchSprint));
     const breath=pad.querySelector('[data-touch="breath"]');
     const recharge=Math.max(0,Math.ceil(g.breathReady-g.elapsed));
     breath.hidden=!riding||g.networkGuest;
@@ -2083,17 +2096,19 @@
         Math.floor(g.bag.y) +
         ', ' +
         Math.floor(g.bag.z);
-    if(riding)task=touch?'Segure Subir ou Descer · Pouse para desmontar':'Espaço sobe · Shift desce · X desmonta'+
+    if(riding)task=touch?'Avance + Descer para mergulhar':'Ctrl turbo · W + Shift mergulho · X desmontar'+
       (g.networkGuest?'':recharge?' · Sopro em '+recharge+' s':' · C sopro');
     const draco=g.mobs.find(m=>m.kind==='Draco Rubro'&&m.hp>0);
     if(draco)task='Draco Rubro · '+draco.hp+' PV · '+(draco.wind>0?'Desvie agora!':riding&&!g.networkGuest?
       (recharge?'Sopro em '+recharge+' s':touch?'Toque em Sopro':'C para atacar'):'Mantenha distância');
     else if(riding&&navTarget?.key.startsWith('sky:'))task='Altitude '+Math.floor(g.p.y)+' / '+navTarget.y+' · Pouse junto ao baú';
-    $('#quest').innerHTML = '<small>' + (riding?(g.nest.selected?'FAÍSCA':'LÚMEN'):g.creative ? 'CRIATIVO' : 'GUIA DE CAMPO') + '</small>' + task;
+    const flight=riding?' · NV '+g.flightLevel+' · '+(g.diving?'MERGULHO':g.turbo?'TURBO':g.tired&&g.energy<.4?'RECARGA':'VOO')+' '+Math.round(g.energy*100)+'%':'';
+    $('#quest').innerHTML = '<small>' + (riding?(g.nest.selected?'FAÍSCA':'LÚMEN')+flight:g.creative ? 'CRIATIVO' : 'GUIA DE CAMPO') + '</small>' + task+
+      (riding?'<progress class="flight-power" aria-label="Energia do turbo" max="100" value="'+Math.round(g.energy*100)+'"></progress>':'');
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.44 · ' +
+        'PRISMA 0.9.45 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +

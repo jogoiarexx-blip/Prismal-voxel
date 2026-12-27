@@ -2401,6 +2401,13 @@ body.touchgame #gamehud #quest {
   body.touchgame #clock {white-space: nowrap;padding-left: 0;border: 0;}
 }
 
+#quest .flight-power,.training progress {display:block;width:100%;height:6px;margin:5px 0 1px;accent-color:#68e5ca;}
+.training {margin:12px 0 6px;border-left:3px solid #6cc9b5;padding:6px 10px;background:#102431;color:#ffe3a5;}
+.training small {display:block;margin-top:4px;color:#d5e7e1;font-size:12px;}
+@media(max-height:480px){
+  .training {margin:0 0 5px;padding:4px 8px;font-size:13px;}
+  .training small {font-size:11px;}
+}
 /* Keep the movement and altitude controls in separate thumb zones. */
 .move-modes { display:flex; gap:5px; }
 #touch .move-modes button { min-height:42px; padding:3px 7px; font-size:11px; }
