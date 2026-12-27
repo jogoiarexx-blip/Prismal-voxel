@@ -160,6 +160,8 @@ const Game = (() => {
       this.touchMove = { forward: 0, side: 0 };
       this.moveSpeed = 0;
       this.walkCycle = 0;
+      this.jumpBuffer = 0;
+      this.edgeGrace = 0;
       this.touchSprint = false;
       this.touchCrouch = false;
       this.touchAutoJump = false;
@@ -814,6 +816,11 @@ const Game = (() => {
         Math.max(1,Math.hypot(forward, side));
       const dx = (forward * Math.sin(p.yaw) + side * Math.cos(p.yaw)) * speed,
         dz = (-forward * Math.cos(p.yaw) + side * Math.sin(p.yaw)) * speed;
+      const walking=!p.riding&&!wet&&!this.fly;
+      if(!walking)this.jumpBuffer=this.edgeGrace=0;
+      else if(this.grounded)this.edgeGrace=.08;
+      // Keep a foothold when building from a ledge with the crouch toggle.
+      const guardEdge=walking&&this.grounded&&this.touchCrouch;
       let atBank = false;
       let blocked = false;
       this.autoJumpCool = Math.max(0, this.autoJumpCool - dt);
@@ -824,6 +831,7 @@ const Game = (() => {
         const x = p.x + (axis === 'x' ? d : 0),
           z = p.z + (axis === 'z' ? d : 0);
         if (!d) continue;
+        if(guardEdge&&!this.bounds(x,p.y-.55,z,.55))continue;
         if (!this.bounds(x, p.y, z, body)) p[axis] += d;
         else {
           if (nearSurface) atBank = true;
@@ -846,6 +854,7 @@ const Game = (() => {
         this.vy = 7.15;
         this.grounded = false;
         this.autoJumpCool = 0.46;
+        this.jumpBuffer=this.edgeGrace=0;
       }
       if (p.riding) {
         if(this.diving&&this.bounds(p.x,p.y-2,p.z,2))this.diving=false;
@@ -857,12 +866,16 @@ const Game = (() => {
         this.vy = Math.max(-2.5, this.vy - 5.5 * dt);
         if (keys.has('Space')) this.vy = nearSurface && atBank ? 7.95 : 3.8;
       } else {
-        if (keys.has('Space') && this.grounded) {
+        if ((keys.has('Space') && this.grounded) ||
+            (this.jumpBuffer>0 && (this.grounded||this.edgeGrace>0))) {
+          this.jumpBuffer=this.edgeGrace=0;
           this.vy = 7.15;
           this.grounded = false;
         }
         this.vy = Math.max(-30, this.vy - 21.5 * dt);
       }
+      this.jumpBuffer=Math.max(0,(this.jumpBuffer||0)-dt);
+      this.edgeGrace=Math.max(0,(this.edgeGrace||0)-dt);
       let ny = p.y + this.vy * dt;
       this.grounded = false;
       if (!this.bounds(p.x, ny, p.z, body)) p.y = ny;

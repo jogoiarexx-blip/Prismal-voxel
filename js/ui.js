@@ -26,6 +26,8 @@
     gesture = null,
     altitudePointers = new Map(),
     joystickPointer = null,
+    padOrigin = null,
+    actionLook = null,
     lastForwardTap = 0,
     hotbarSwipe = null,
     miningPointer = null,
@@ -75,7 +77,12 @@
     '<button class="' + cls + '" data-act="' + id + '">' + txt + '</button>';
   const icon = Icon.markup,
     name = (b) => Voxel.blocks[b]?.name || '',
-    img = (b) => '<img alt="" src="' + (globalThis.PRISMA_ITEMS?.[b] || 'art/i' + b + '.png') + '">',
+    // One shared sprite sheet. Keep the existing square image slots and tooltips.
+    img = b => {
+      const id=Voxel.itemId(b);
+      return '<img class="item-art" alt="" draggable="false" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" style="background-position:'+
+        (id%16*100/15)+'% '+(Math.floor(id/16)*10)+'%">';
+    },
     mode = (m) => (m === 'creative' ? 'Criativo' : 'Sobrevivência');
   function toast(t) {
     let n = $('#toast');
@@ -85,6 +92,7 @@
     toastTimer = setTimeout(() => n.classList.remove('on'), 2500);
   }
   function applyMobilePrefs() {
+    $('#movePad').classList.toggle('classic',settings.classicPad!==false);
     document.body.classList.toggle('lefty', Boolean(settings.leftHanded));
     document.documentElement.style.setProperty('--touch-size',
       String(Math.max(0.8, Math.min(1.25, Number(settings.touchSize) || 1))));
@@ -1110,11 +1118,15 @@
       clearTimeout(lookHoldTimer);
       lookHoldTimer = null;
     }
-    if (gesture?.mining && g) g.resetMining();
+    if (gesture?.mining && g && miningPointer===null) g.resetMining();
     gesture = null;
   }
   function clearMobileControls() {
     altitudePointers.clear();
+    lastForwardTap=0;
+    padOrigin=actionLook=hotbarSwipe=null;
+    delete $('#movePad').dataset.dir;
+    if(g)g.jumpBuffer=g.edgeGrace=0;
     joystickPointer = null;
     miningPointer = null;
     buildingPointer = null;
@@ -1224,7 +1236,7 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.47',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.48',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
@@ -1373,7 +1385,9 @@
         slider('sensitivity', 'Sensibilidade do mouse', 0.35, 2.5, 0.05, settings.sensitivity, '×') +
         '<h3 class="setting-subheading">Controles no celular</h3>' +
         slider('touchSensitivity', 'Sensibilidade da câmera ao deslizar', 0.5, 2.5, 0.05, settings.touchSensitivity ?? 1.15, '×') +
-        slider('touchSize', 'Tamanho do joystick', 0.8, 1.25, 0.05, settings.touchSize ?? 1, '×') +
+        '<label class="checkline"><input id="classicPad" type="checkbox"> Direcional de oito sentidos em vez de joystick</label>' +
+        '<p class="smallnote">Deslize entre as setas. Toque duas vezes para frente para correr. Toque no centro para agachar. Arraste em Quebrar para mirar.</p>' +
+        slider('touchSize', 'Tamanho do direcional', 0.8, 1.25, 0.05, settings.touchSize ?? 1, '×') +
         '<h3 class="setting-subheading">Leitura e acessibilidade</h3>' +
         slider('hudScale', 'Tamanho dos textos do HUD', 0.75, 1.5, 0.05, Math.max(.75,Math.min(1.5,Number(settings.hudScale)||1)), '×') +
         '<label class="checkline"><input id="highContrast" type="checkbox"> Alto contraste na mira, bússola e indicadores</label>' +
@@ -1404,6 +1418,7 @@
       ['weatherEffects', 'weatherEffects'],
       ['thirdPerson', 'thirdPerson'],
       ['invert', 'invert'],
+      ['classicPad', 'classicPad'],
       ['autoJump', 'autoJump'],
       ['leftHanded', 'leftHanded'],
       ['haptics', 'haptics'],
@@ -1523,7 +1538,7 @@
         '</ul><p>O primeiro selo libera a pedra rúnica. Com os três, use a bancada para combinar cristal, cobre e vidro em um Farol Prisma. Coloque-o para acender uma aurora sobre sua base.</p></div>';
     } else
       body =
-        '<p>Mundo Prisma é um sandbox voxel de exploração, sobrevivência e construção. Explore os Campos de Âmbar, a Floresta de Névoa e as Dunas de Vidro. Nas dunas, procure os obeliscos com cristais no topo.</p><p class="muted">Versão jogável 0.9.47 · Solo e multiplayer experimental<br>Arte, sprites, tipografia de título e efeitos sonoros criados para Mundo Prisma. Seu progresso é salvo neste navegador.</p>';
+        '<p>Mundo Prisma é um sandbox voxel de exploração, sobrevivência e construção. Explore os Campos de Âmbar, a Floresta de Névoa e as Dunas de Vidro. Nas dunas, procure os obeliscos com cristais no topo.</p><p class="muted">Versão jogável 0.9.48 · Solo e multiplayer experimental<br>Arte, sprites, tipografia de título e efeitos sonoros criados para Mundo Prisma. Seu progresso é salvo neste navegador.</p>';
     panel(
       'guide',
       'Guia de campo',
@@ -1583,9 +1598,9 @@
       (hot ? '<em>' + (i + 1) + '</em>' : '') +
       (t
         ? img(t.b) +
-          '<b>' +
-          (Voxel.durability[t.b] ? '' : g.creative && prefix === 'hot' ? '∞' : t.n) +
-          '</b>'
+          (Voxel.durability[t.b]
+            ? '<span class="wear"><i style="width:'+Math.max(0,Math.min(100,Math.round((t.dur??Voxel.durability[t.b])*100/Voxel.durability[t.b])))+'%"></i></span>'
+            : g.creative&&prefix==='hot' ? '' : '<b>'+t.n+'</b>')
         : '') +
       '</button>'
     );
@@ -1796,15 +1811,14 @@
         '<div class="bag-panel bag-main-panel">' +
           '<div class="sectionhead bag-main-title">Barra rápida</div>' +
           grid(0, 9, true) +
-          '<div class="inventory-headline"><div class="sectionhead bag-main-title">Inventário</div><small>3 × 9 (27 espaços)</small></div>' +
-          grid(9, 45, false) +
-          '<div class="bag-help-strip">' +
-            '<span>◉ Clique em um item e depois no destino para mover.</span>' +
-            '<span>◉ Clique direito em um espaço vazio para dividir a pilha.</span>' +
-          '</div>' +
-          (bagSel
-            ? '<p class="smallnote bag-copy">Item selecionado: <b>' + esc(name(inv[bagSel.i]?.b)) + '</b>. Escolha para onde mover.</p>'
-            : '<p class="smallnote bag-copy">Visual inspirado no inventário clássico de sandbox, com o estilo dourado e prisma do jogo.</p>') +
+          '<div class="inventory-headline"><div class="sectionhead bag-main-title">Inventário</div><small>'+
+            inv.slice(9).filter(Boolean).length+' / '+(inv.length-9)+' espaços</small></div>' +
+          grid(9, inv.length, false) +
+          '<div class="stack-tools">'+(inv[sel]
+            ? img(inv[sel].b)+'<span><b>'+esc(name(inv[sel].b))+'</b><small>'+
+              (Voxel.durability[inv[sel].b]?'Durabilidade '+inv[sel].dur+' / '+Voxel.durability[inv[sel].b]:'Escolha onde colocar')+
+              '</small></span>'+(inv[sel].n>1?'<button data-act="split-stack" '+(inv.includes(null)?'':'disabled')+'>Dividir</button>':'')
+            : '<span>Selecione um item para mover ou dividir.</span>')+'</div>'+
         '</div>' +
         right +
       '</div>',
@@ -1914,26 +1928,29 @@
     if(screen==='chest')broadcastChest(chestPos);
     screen === 'chest' ? chest(null, false) : inventory(false);
   }
+  function splitStack(type,index) {
+    if(screen==='chest' && mpRole==='host' && mpChestBusy)return;
+    const slots = type === 'inv' ? g.inv : g.chests[chestPos],
+      stack = slots[+index],
+      dest = slots.findIndex((v) => !v);
+    if (!stack || stack.n < 2 || dest < 0) return;
+    if(screen==='chest' && mpRole==='guest' && mp?.connected) {
+      guestChestAction(type,+index,type,dest,false,true);return;
+    }
+    const half = Math.floor(stack.n / 2);
+    slots[dest] = { ...stack, n: half };
+    stack.n -= half;
+    bagSel = null;
+    g.changed();
+    if(screen==='chest')broadcastChest(chestPos);
+    screen === 'chest' ? chest(null, false) : inventory(false);
+  }
   function bindSlots() {
     dialog.querySelectorAll('.slot[data-act^="inv:"],.slot[data-act^="chest:"]').forEach((el) => {
       el.oncontextmenu = (e) => {
         e.preventDefault();
-        if(screen==='chest' && mpRole==='host' && mpChestBusy)return;
-        const [type, index] = el.dataset.act.split(':');
-        const slots = type === 'inv' ? g.inv : g.chests[chestPos],
-          stack = slots[+index],
-          dest = slots.findIndex((v) => !v);
-        if (!stack || stack.n < 2 || dest < 0) return;
-        if(screen==='chest' && mpRole==='guest' && mp?.connected) {
-          guestChestAction(type,+index,type,dest,false,true);return;
-        }
-        const half = Math.floor(stack.n / 2);
-        slots[dest] = { ...stack, n: half };
-        stack.n -= half;
-        bagSel = null;
-        g.changed();
-        if(screen==='chest')broadcastChest(chestPos);
-        screen === 'chest' ? chest(null, false) : inventory(false);
+        const [type,index]=el.dataset.act.split(':');
+        splitStack(type,+index);
       };
       el.draggable = true;
       el.ondragstart = (e) => {
@@ -2032,16 +2049,20 @@
       String(Math.floor(minutes / 60)).padStart(2, '0') +
       'h' +
       String(minutes % 60).padStart(2, '0');
-    const stat = (c, ic, n) => '<span class="stat ' + c + '">' + icon(ic) + Math.ceil(n) + '</span>';
-    $('#vitals').innerHTML = g.creative
+    const stat = (c, ic, n) => '<span class="stat '+c+'">'+icon(ic)+'<i class="meter" style="--value:'+
+      Math.min(100,Math.max(0,Math.ceil(n)))+'%"></i>'+Math.ceil(n)+'</span>';
+    const vitals=$('#vitals');
+    const meters = g.creative
       ? ''
       : stat('health', 'heart', g.p.life) +
         stat('food', 'food', g.p.food) +
         (g.submerged || g.p.air < 95 ? stat('air', 'air', g.p.air) : '');
+    if(vitals._meters!==meters){vitals.innerHTML=meters;vitals._meters=meters;}
     const jumpButton = $('#touch [data-touch="jump"]');
     const riding=!!g.p.riding, pad=$('#touch');
     if(pad.dataset.riding!==String(riding)){
       pad.dataset.riding=String(riding);
+      $('#movePad').classList.toggle('sneaking',!!g.touchCrouch);
       $('#itemname').style.visibility=riding?'hidden':'';
       const ride=pad.querySelector('[data-touch="ride"]');
       ride.textContent=riding?'Desmontar':'Montar';
@@ -2157,7 +2178,7 @@
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.47 · ' +
+        'PRISMA 0.9.48 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +
@@ -2332,6 +2353,9 @@
         g.selected = +i;
         hud();
         break;
+      case 'split-stack':
+        if(screen==='bag'&&bagSel?.type==='inv')splitStack('inv',bagSel.i);
+        break;
       case 'inv':
       case 'chest':
         transfer(a, +i, e.shiftKey);
@@ -2408,6 +2432,7 @@
       if (e.pointerType !== 'touch') {
         if (e.button !== 0 && e.button !== 2) return;
         document.body.classList.remove('touchgame');
+        g.touchAutoJump=false;
         canvas.focus({ preventScroll: true });
         if (!mouseActive && e.button === 0) {
           activateMouse();
@@ -2419,6 +2444,7 @@
       }
       if (gesture) return;
       document.body.classList.add('touchgame');
+      g.touchAutoJump=settings.autoJump!==false;
       resetMouse();
       mouseActive = false;
       gesture = { id: e.pointerId, x: e.clientX, y: e.clientY,
@@ -2429,7 +2455,7 @@
           gesture.mining = true;
           g.holding = true;
         }
-      }, 290);
+      }, 225);
       try {
         canvas.setPointerCapture(e.pointerId);
       } catch {}
@@ -2439,16 +2465,17 @@
       if (screen !== 'play' || document.pointerLockElement === canvas) return;
       if (e.pointerType === 'touch') {
         if (gesture?.id !== e.pointerId) return;
-        if (Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY) > 9) {
-          gesture.moved = true;
-          if (lookHoldTimer !== null) {
-            clearTimeout(lookHoldTimer);
-            lookHoldTimer = null;
+        if(!gesture.moved){
+          if(Math.hypot(e.clientX-gesture.startX,e.clientY-gesture.startY)<4)return;
+          gesture.moved=true;
+          clearTimeout(lookHoldTimer);
+          lookHoldTimer=null;
+          if(gesture.mining){
+            gesture.mining=false;
+            if(miningPointer===null)g.resetMining();
           }
         }
-        if (gesture.moved && !gesture.mining)
-          g.look((e.clientX - gesture.x) * 1.1 * (settings.touchSensitivity ?? 1.15),
-            (e.clientY - gesture.y) * 1.1 * (settings.touchSensitivity ?? 1.15));
+        touchLook(gesture,e);
         gesture.x = e.clientX;
         gesture.y = e.clientY;
         return;
@@ -2514,7 +2541,7 @@
   window.addEventListener('pointerup', (e) => {
     if (gesture?.id === e.pointerId) {
       const tap = e.pointerType === 'touch' && !gesture.moved && !gesture.mining &&
-        Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY) < 10;
+        Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY) < 4;
       releaseGesture();
       if (tap && g && !g.p.riding && screen === 'play' && !g.paused) g.use();
     }
@@ -2671,21 +2698,37 @@
   // A true two-finger layout: left joystick moves, right finger looks/acts.
   const stick = $('#movePad');
   const knob = $('#moveKnob');
+  function touchLook(previous,e) {
+    const gain=1.1*(settings.touchSensitivity??1.15);
+    g.look((e.clientX-previous.x)*gain,(e.clientY-previous.y)*gain);
+  }
+  function toggleSneak(){
+    if(!g||g.p.riding)return;
+    g.touchCrouch=!g.touchCrouch;
+    $('#touch [data-touch="crouch"]').setAttribute('aria-pressed',String(g.touchCrouch));
+    stick.classList.toggle('sneaking',g.touchCrouch);
+  }
   function updateStick(e) {
-    if (!g || joystickPointer !== e.pointerId) return;
-    const rect = stick.getBoundingClientRect();
-    const x = e.clientX - (rect.left + rect.width / 2);
-    const y = e.clientY - (rect.top + rect.height / 2);
-    const radius = Math.min(rect.width, rect.height) * 0.34;
-    const travel=stick.offsetWidth*.34;
-    const distance = Math.hypot(x, y);
-    const scale = Math.min(1, distance / radius);
-    const nx = distance ? x / distance : 0;
-    const ny = distance ? y / distance : 0;
-    const value = Math.max(0, (scale - 0.12) / 0.88);
-    g.touchMove.side = nx * value;
-    g.touchMove.forward = -ny * value;
-    knob.style.transform = `translate(${nx * scale * travel}px, ${ny * scale * travel}px)`;
+    if (!g || joystickPointer !== e.pointerId || !padOrigin) return;
+    const x=e.clientX-padOrigin.x,y=e.clientY-padOrigin.y;
+    const distance=Math.hypot(x,y);
+    if(padOrigin.classic){
+      const center=Math.max(Math.abs(x),Math.abs(y))<padOrigin.size/6;
+      const sector=(Math.round(Math.atan2(y,x)*4/Math.PI)+8)%8;
+      const dir=center?'center':['e','se','s','sw','w','nw','n','ne'][sector];
+      if(!center)padOrigin.tap=false;
+      if(stick.dataset.dir===dir)return;
+      stick.dataset.dir=dir;
+      g.touchMove.side=center?0:dir.includes('w')?-1:dir.includes('e')?1:0;
+      g.touchMove.forward=center?0:dir.includes('n')?1:dir.includes('s')?-1:0;
+      return;
+    }
+    const scale=Math.min(1,distance/(padOrigin.size*.32));
+    const nx=distance?x/distance:0,ny=distance?y/distance:0;
+    const value=Math.max(0,(scale-.07)/.93);
+    g.touchMove.side=nx*value;
+    g.touchMove.forward=-ny*value;
+    knob.style.transform='translate('+nx*scale*padOrigin.travel+'px,'+ny*scale*padOrigin.travel+'px)';
   }
   stick.addEventListener('pointerdown', (e) => {
     if (!g || g.paused || screen !== 'play' || joystickPointer !== null) return;
@@ -2693,9 +2736,11 @@
     joystickPointer = e.pointerId;
     stick.classList.add('engaged');
     try { stick.setPointerCapture(e.pointerId); } catch {}
+    const rect=stick.getBoundingClientRect();
+    padOrigin={x:rect.left+rect.width/2,y:rect.top+rect.height/2,size:Math.min(rect.width,rect.height),
+      travel:stick.offsetWidth*.34,classic:settings.classicPad!==false,tap:true,time:performance.now()};
     updateStick(e);
-    const rect = stick.getBoundingClientRect();
-    const forwardTap = e.clientY < rect.top + rect.height * 0.39;
+    const forwardTap=g.touchMove.forward>.55;
     const now = performance.now();
     if (forwardTap && lastForwardTap && now - lastForwardTap < 350) {
       g.touchSprint = true;
@@ -2710,6 +2755,9 @@
   });
   function releaseStick(e) {
     if (joystickPointer !== e.pointerId) return;
+    if(e.type==='pointerup'&&padOrigin?.classic&&padOrigin.tap&&performance.now()-padOrigin.time<300)toggleSneak();
+    padOrigin=null;
+    delete stick.dataset.dir;
     joystickPointer = null;
     stick.classList.remove('engaged');
     knob.style.transform = '';
@@ -2722,8 +2770,8 @@
     const code = b.dataset.touch;
     const release = (e) => {
       if (code === 'mine' && miningPointer === e.pointerId) {
-        miningPointer = null;
-        if (g) g.resetMining();
+        miningPointer = actionLook = null;
+        if (g&&!gesture?.mining) g.resetMining();
       }
       if (code === 'use' && buildingPointer === e.pointerId) buildingPointer = null;
       if(code==='jump'||code==='down'){
@@ -2748,8 +2796,10 @@
       else if(code==='breath'){if(useBreath()){haptic(25);hud();}}
       else if(code==='ride'){
         if(g.toggleRide()){
+          releaseGesture();
           g.resetMining();
-          buildingPointer=null;
+          miningPointer=actionLook=buildingPointer=null;
+          g.jumpBuffer=g.edgeGrace=0;
           haptic(18);
         }
         hud();
@@ -2759,7 +2809,9 @@
       else if (code === 'journal') guide('play', 2);
       else if (code === 'mine' && miningPointer === null) {
         miningPointer = e.pointerId;
+        actionLook={x:e.clientX,y:e.clientY,moved:false};
         g.holding = true;
+        if(g.aimMob())g.mine(0);
       } else if (code === 'use') {
         g.use(true);
         buildingPointer = e.pointerId;
@@ -2768,37 +2820,56 @@
       else if (code === 'rotate') toast('Peça girada +' + g.rotateBuild() + '°');
       else if (code === 'build') buildMenu();
       else if (code === 'bag') inventory();
-      else if (code === 'jump') g.keys.add('Space');
+      else if (code === 'jump') {
+        g.keys.add('Space');
+        if(!g.p.riding&&!g.swimming&&!g.fly)g.jumpBuffer=.14;
+      }
       else if (code === 'sprint') {
         g.touchSprint = !g.touchSprint;
         b.setAttribute('aria-pressed', String(g.touchSprint));
-      } else if (code === 'crouch') {
-        g.touchCrouch = !g.touchCrouch;
-        b.setAttribute('aria-pressed', String(g.touchCrouch));
-      }
+      } else if (code === 'crouch') toggleSneak();
+    });
+    if(code==='mine')b.addEventListener('pointermove',e=>{
+      if(e.pointerId!==miningPointer||!actionLook||gesture||!g||g.paused)return;
+      if(!actionLook.moved&&Math.hypot(e.clientX-actionLook.x,e.clientY-actionLook.y)<4)return;
+      actionLook.moved=true;
+      touchLook(actionLook,e);
+      actionLook.x=e.clientX;actionLook.y=e.clientY;
     });
     b.addEventListener('pointerup', release);
     b.addEventListener('pointercancel', release);
     b.addEventListener('lostpointercapture', release);
   });
-  // Swiping the quickbar switches slots while preserving ordinary tap selection.
-  $('#hotbar').addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'touch' && screen === 'play' && g)
-      hotbarSwipe = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  // Capture on the bar itself: the slot buttons are replaced when selection changes.
+  const quickbar=$('#hotbar');
+  function slideItem(e){
+    if(hotbarSwipe!==e.pointerId||!g||screen!=='play'||g.paused)return;
+    const slot=document.elementFromPoint(e.clientX,e.clientY)?.closest('#hotbar .slot');
+    if(!slot)return;
+    const index=Number(slot.dataset.act.split(':')[1]);
+    if(index===g.selected)return;
+    g.selected=index;
+    hud();
+    haptic(8);
+  }
+  quickbar.addEventListener('pointerdown',e=>{
+    if(e.pointerType!=='touch'||screen!=='play'||!g||hotbarSwipe!==null)return;
+    e.preventDefault();
+    hotbarSwipe=e.pointerId;
+    try{quickbar.setPointerCapture(e.pointerId);}catch{}
+    slideItem(e);
   });
-  window.addEventListener('pointerup', (e) => {
-    if (!hotbarSwipe || hotbarSwipe.id !== e.pointerId) return;
-    const dx = e.clientX - hotbarSwipe.x;
-    const dy = e.clientY - hotbarSwipe.y;
-    hotbarSwipe = null;
-    if (g && screen === 'play' && !g.paused && Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      g.selected = (g.selected + (dx < 0 ? 1 : 8)) % 9;
-      hud();
-      haptic(8);
+  quickbar.addEventListener('pointermove',slideItem);
+  for(const type of ['pointerup','pointercancel','lostpointercapture']){
+    quickbar.addEventListener(type,e=>{
+      if(e.pointerId===hotbarSwipe)hotbarSwipe=null;
+    });
+  }
+  window.addEventListener('resize',()=>{
+    if(screen==='play'&&document.body.classList.contains('touchgame')){
+      releaseGesture();
+      clearMobileControls();
     }
-  });
-  window.addEventListener('pointercancel', (e) => {
-    if (hotbarSwipe?.id === e.pointerId) hotbarSwipe = null;
   });
   if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touchgame');
   applyMobilePrefs();

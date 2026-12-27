@@ -61,6 +61,7 @@ const Saves = (() => {
     sensitivity: 1,
     touchSensitivity: 1.15,
     touchSize: 1,
+    classicPad: true,
     hudScale: 1,
     highContrast: false,
     leftHanded: false,

@@ -12,6 +12,7 @@
     <link rel="icon" href="art/prisma.png" />
     <link rel="preload" href="art/expedicao.webp" as="image" />
     <link rel="stylesheet" href="style.css" />
+    <link rel="preload" as="image" href="art/items.png" />
   </head>
   <body>
     <main id="app">
@@ -65,7 +66,7 @@
             <button id="guide"><i data-ico="book"></i>Guia de campo</button
             ><button id="quickNew" hidden><i data-ico="plus"></i>Novo mundo</button>
           </div>
-          <span class="version"><b></b>VERSÃO 0.9.47</span>
+          <span class="version"><b></b>VERSÃO 0.9.48</span>
         </footer>
       </section>
       <section id="game" hidden aria-label="Mundo jogável">
@@ -122,7 +123,18 @@
           </div>
           <div id="touch" aria-label="Controles de toque">
             <div class="movecluster">
-              <div id="movePad" role="application" aria-label="Joystick de movimentação">
+              <div id="movePad" role="application" aria-label="Direcional de movimento">
+                <div class="directions" aria-hidden="true">
+                  <i data-dir="nw" style="--angle:-45deg"></i>
+                  <i data-dir="n" style="--angle:0deg"></i>
+                  <i data-dir="ne" style="--angle:45deg"></i>
+                  <i data-dir="w" style="--angle:-90deg"></i>
+                  <i data-dir="center" style="--angle:0deg"></i>
+                  <i data-dir="e" style="--angle:90deg"></i>
+                  <i data-dir="sw" style="--angle:-135deg"></i>
+                  <i data-dir="s" style="--angle:180deg"></i>
+                  <i data-dir="se" style="--angle:135deg"></i>
+                </div>
                 <div class="move-ring" aria-hidden="true"></div>
                 <div id="moveKnob" aria-hidden="true"></div>
                 <span class="move-caption">MOVER</span>
@@ -132,18 +144,18 @@
             </div>
             <div class="touchact">
               <div class="touch-utilities">
-                <button data-touch="build" aria-label="Escolher blocos para construir livremente">▥<small>Blocos</small></button>
-                <button data-touch="rotate" aria-label="Girar escada ou porta em noventa graus">↻<small>Girar</small></button>
-                <button data-touch="nest" data-act="nest" aria-label="Ninho de dragões">◈<small>Ninho</small></button>
-                <button data-touch="bag" aria-label="Abrir mochila">▦<small>Mochila</small></button>
-                <button data-touch="camera" aria-label="Trocar câmera">◉<small>Câmera</small></button>
-                <button data-touch="crouch" aria-label="Agachar" aria-pressed="false">⌄<small>Agachar</small></button>
-                <button data-touch="journal" aria-label="Abrir diário">▤<small>Diário</small></button>
+                <button data-touch="build" aria-label="Escolher blocos para construir livremente"><i data-ico="cube"></i><small>Blocos</small></button>
+                <button data-touch="rotate" aria-label="Girar escada ou porta em noventa graus"><i data-ico="rotate"></i><small>Girar</small></button>
+                <button data-touch="nest" data-act="nest" aria-label="Ninho de dragões"><i data-ico="egg"></i><small>Ninho</small></button>
+                <button data-touch="bag" aria-label="Abrir mochila"><i data-ico="pack"></i><small>Mochila</small></button>
+                <button data-touch="camera" aria-label="Trocar câmera"><i data-ico="camera"></i><small>Câmera</small></button>
+                <button data-touch="crouch" aria-label="Agachar" aria-pressed="false"><i data-ico="sneak"></i><small>Agachar</small></button>
+                <button data-touch="journal" aria-label="Abrir diário"><i data-ico="book"></i><small>Diário</small></button>
               </div>
               <div class="touch-primary">
-                <button data-touch="mine" aria-label="Segurar para quebrar ou atacar">⛏<small>Quebrar</small></button>
-                <button data-touch="use" aria-label="Colocar bloco ou interagir">▣<small>Colocar</small></button>
-                <button data-touch="breath" aria-label="Sopro do dragão" hidden>✦<small>Sopro</small></button>
+                <button data-touch="mine" aria-label="Segurar para quebrar ou atacar"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M3 21 17 7M9 3q10 0 12 12M15 6l3-3 3 3-3 3"/></svg><small>Quebrar</small></button>
+                <button data-touch="use" aria-label="Colocar bloco ou interagir"><i data-ico="cube"></i><small>Colocar</small></button>
+                <button data-touch="breath" aria-label="Sopro do dragão" hidden><i data-ico="star"></i><small>Sopro</small></button>
                 <button data-touch="down" aria-label="Descer" hidden><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" pointer-events="none"><path d="M12 3v18m-7-7 7 7 7-7" stroke="currentColor" fill="none" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg><small>Descer</small></button>
                 <button data-touch="jump" aria-label="Pular ou nadar"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" pointer-events="none"><path d="M12 21V3m-7 7 7-7 7 7" stroke="currentColor" fill="none" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg><small id="touchJumpLabel">Pular</small></button>
               </div>
@@ -165,7 +177,6 @@
       <div id="toast" role="status" aria-live="polite"></div>
     </main>
     <script defer src="js/icons.js"></script>
-    <script defer src="js/build-icons.js"></script>
     <script defer src="js/world.js"></script>
     <script defer src="js/render.js"></script>
     <script defer src="js/store.js"></script>

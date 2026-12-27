@@ -4,6 +4,8 @@
 const PrismaHeld = (() => {
   const PICK = new Set([22,42,43,44,45]);
   const W=240,H=260;
+  const atlas=typeof Image==='undefined'?null:new Image();
+  if(atlas)atlas.src='art/items.png';
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
   function kind(id,blocks){
     if(!id || !blocks[id])return 'empty';
@@ -101,10 +103,22 @@ const PrismaHeld = (() => {
     const k=kind(id,voxel.blocks);
     // Sleeve, cuff and forearm are intentionally long enough to enter from the
     // lower-right edge, so the equipped object is not a floating inventory icon.
-    prism(c,[[122,165],[151,148],[241,226],[241,273],[194,273]],'294e48',9,-6);
-    prism(c,[[119,165],[148,147],[168,170],[138,190]],'576b68',6,-4);
-    prism(c,[[116,161],[138,145],[153,154],[143,179],[128,185]],'c89461',6,-4);
-    if(k==='block')miniature(c,id,voxel,materials);
+    // Faceted sleeve, stitched leather cuff and a brass set prism.
+    prism(c,[[117,167],[151,140],[249,220],[249,282],[175,274]],'204c50',11,-8);
+    poly(c,[[145,146],[153,140],[243,215],[233,227]],'#498d83');
+    poly(c,[[120,168],[132,168],[199,270],[175,270]],'#13343d');
+    prism(c,[[112,164],[150,137],[175,159],[132,192]],'784328',8,-5);
+    prism(c,[[114,167],[151,140],[158,146],[119,174]],'d0994e',5,-3);
+    prism(c,[[130,188],[172,156],[178,161],[136,195]],'bd793b',5,-3);
+    prism(c,[[142,163],[153,155],[164,165],[152,174]],'edb95e',3,-2);
+    poly(c,[[147,163],[153,159],[159,165],[152,170]],'#5ff2c7');
+    prism(c,[[97,144],[113,126],[139,129],[152,143],[122,167],[105,162]],'915035',6,-4);
+    if(k==='item'&&atlas?.naturalWidth&&c.drawImage){
+      const ref=voxel.itemId(id);
+      c.imageSmoothingEnabled=false;
+      c.drawImage(atlas,ref%16*40,Math.floor(ref/16)*40,40,40,58,69,87,87);
+    }
+    else if(k==='block')miniature(c,id,voxel,materials);
     else if(k!=='empty'){
       c.save();c.translate(132,164);c.rotate(k==='sword'?-.47:k==='torch'?-.18:-.33);
       const metal=voxel.blocks[id]?.hex||'a39172';
@@ -136,8 +150,15 @@ const PrismaHeld = (() => {
       c.restore();
     }
     // Fingers overlap the grip rather than appearing behind it.
-    prism(c,[[112,158],[121,147],[139,151],[146,163],[135,175],[120,172]],'d5aa78',5,-4);
-    poly(c,[[119,157],[123,152],[137,156],[139,160],[126,160]],'#edc08b');
+    c.save();c.translate(118,155);c.rotate(-.55);
+    for(let i=0;i<3;i++){
+      const w=[29,34,30][i],y=-10+i*9;
+      prism(c,rect(-10,y,w,8),['d89b67','c78450','af643e'][i],3,-3);
+      poly(c,rect(-9,y,w-7,2),'#f7c58a');
+    }
+    prism(c,[[-15,-9],[-10,-19],[6,-19],[9,-9],[-3,-3],[-4,9],[-14,6]],'e9ac77',3,-3);
+    poly(c,rect(-8,-17,11,5),'#ffdaab');
+    c.restore();
   }
   function motionPose({kind:k='empty',speed=0,walk=0,phase=0,action='',age=1,motion=true,left=false}={}){
     if(!motion)return {x:0,y:0,angle:0,flip:left?-1:1};
@@ -161,7 +182,8 @@ const PrismaHeld = (() => {
       if(!this.ctx||!g||!playing||g.paused||(g.p?.riding?!g.rideFirst:settings.thirdPerson)){this.hide();return;}
       if(this.session!==g){this.session=g;this.item=-1;this.hide();}
       const item=g.inv[g.selected]?.b||0,k=kind(item,this.voxel.blocks);
-      if(item!==this.item){paint(this.ctx,item,this.voxel,this.materials);this.item=item;}
+      const atlasReady=!!atlas?.naturalWidth;
+      if(item!==this.item||this.atlasReady!==atlasReady){this.atlasReady=atlasReady;paint(this.ctx,item,this.voxel,this.materials);this.item=item;}
       this.canvas.hidden=false;
       const step=clamp(Number.isFinite(dt)?dt:0,0,.1);
       this.age+=step;

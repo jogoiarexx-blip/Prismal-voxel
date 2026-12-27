@@ -1,3 +1,13 @@
+# Mundo Prisma v0.9.48 — Controles de toque
+
+- Uma folha de ícones de 40 × 40 px por item atende à mochila, receitas, barra rápida e itens segurados. A mão ganhou punho de couro, manga e dedos separados. Vida, fome e ar têm barras próprias, e ferramentas mostram o desgaste.
+- Na mochila, toque numa pilha e escolha **Dividir** para transferir metade para um espaço vazio.
+- Deslize entre as oito direções para andar ou mudar de rumo. Toque duas vezes para frente para correr. No dragão, o mesmo gesto ativa o turbo.
+- Toque no centro a pé para agachar e evitar sair de uma borda sem apoio. Toque de novo para levantar. Pular permite sair da borda.
+- Arraste na tela para mirar, toque para usar ou colocar e segure para minerar. Arraste o botão **Quebrar** para mudar a mira mantendo a mineração. Passe o dedo pelos itens para trocar de bloco.
+- O pulo aceita um toque até 140 ms antes de aterrissar e até 80 ms depois de sair da borda. Andar, mirar e pular aceitam dedos independentes.
+- Em **Opções → Controles no celular**, desmarque o direcional de oito sentidos para voltar ao joystick analógico. O tamanho, a sensibilidade e a inversão dos lados continuam ajustáveis.
+
 # Mundo Prisma v0.9.47 — Sopro em dupla
 
 - Com as duas partidas atualizadas e sincronizadas, monte e use **C** ou **Sopro**. O convidado pode atacar inimigos a até 16 blocos. Cada disparo causa 5 pontos de dano e recarrega em 3 segundos. Os bônus de voo do convidado continuam ativos.
