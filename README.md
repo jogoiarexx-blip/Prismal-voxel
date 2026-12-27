@@ -1,8 +1,14 @@
+# Mundo Prisma v0.9.47 — Sopro em dupla
+
+- Com as duas partidas atualizadas e sincronizadas, monte e use **C** ou **Sopro**. O convidado pode atacar inimigos a até 16 blocos. Cada disparo causa 5 pontos de dano e recarrega em 3 segundos. Os bônus de voo do convidado continuam ativos.
+- O anfitrião calcula o primeiro inimigo atingido e verifica paredes, posição da montaria e recarga. Ambos veem o mesmo trajeto com as animações ativadas. A opção de reduzir movimentos desliga as partículas.
+- Mantenha os dragões na área carregada pelo anfitrião. O sopro do convidado depende da conexão e fica oculto quando o anfitrião usa uma versão anterior.
+
 # Mundo Prisma v0.9.46 — Voo em dupla
 
 - No multiplayer, os dois jogadores veem a montaria do parceiro, com curvas, mergulho e turbo. As animações usam as mensagens de posição existentes.
 - O convidado começa com Lúmen e salva os níveis e a energia no navegador, por mundo. Quando Faísca já é adulta ao entrar, o convidado pode escolher entre os dois dragões no Ninho após desmontar. A criação continua com o anfitrião.
-- Como o sopro fica com o anfitrião, o convidado ganha recarga de energia de 24% por segundo em voo normal aos 400 m. Aos 800 m o turbo chega a 21 blocos/s com Lúmen ou 19 com Faísca.
+- O convidado ganha recarga de energia de 24% por segundo em voo normal aos 400 m. Aos 800 m o turbo chega a 21 blocos/s com Lúmen ou 19 com Faísca.
 - Use o mesmo navegador e perfil para retomar o treino. Limpar os dados do site apaga o progresso local do convidado.
 
 # Mundo Prisma v0.9.45 — Voo dos dragões

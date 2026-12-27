@@ -691,7 +691,29 @@ const Game = (() => {
     }
     dragonBreath() {
       if(!this.p.riding||this.networkGuest||this.elapsed<this.breathReady)return false;
-      const eye=this.eye(), d=View.basis(this.p).f;
+      const level=this.flightLevel;
+      this.breathReady=this.elapsed+(level===4&&this.dragonIndex?1.6:level>=3?2.2:3);
+      this.lastBreath=this.elapsed;
+      this.resolveBreath(this.eye(),View.basis(this.p).f,this.nest.selected,0);
+      return true;
+    }
+    // Only the host resolves a guest attack, from the last accepted mount pose.
+    guestBreath(seq,pitch,now) {
+      const peer=this.remotePlayer;
+      if(!this.networkHost||this.networkGuest||this.paused||!peer?.active||!peer.riding||
+         !Number.isSafeInteger(seq)||seq<=0||seq!==peer.poseSeq||seq<=(peer.shotSeq||0)||
+         !Number.isFinite(pitch)||Math.abs(pitch)>1.52||
+         !Number.isFinite(now-peer.lastPacket)||now<peer.lastPacket||now-peer.lastPacket>650)return false;
+      peer.shotSeq=seq;
+      const {targetX:x,targetY:y,targetZ:z,targetYaw:yaw}=peer;
+      if(this.elapsed<(this.guestBreathReady||0)||![x,y,z,yaw].every(Number.isFinite)||
+         y<0||y>Voxel.H-3||this.bounds(x,y,z,2.28))return false;
+      this.guestBreathReady=this.elapsed+3;
+      peer.lastBreath=this.elapsed;
+      this.resolveBreath([x,y+2.06,z],View.basis({yaw,pitch}).f,peer.solar,seq);
+      return true;
+    }
+    resolveBreath(eye,d,solar,shot) {
       const wall=Voxel.ray((x,y,z)=>this.get(x,y,z,true),eye,d,16);
       let end=wall?.dist??16, victim=null;
       for(const m of this.mobs){
@@ -705,20 +727,34 @@ const Game = (() => {
         if(Voxel.ray((a,b,c)=>this.get(a,b,c,true),eye,[x/length,y/length,z/length],length))continue;
         end=along;victim=m;
       }
-      const level=this.flightLevel;
-      this.breathReady=this.elapsed+(level===4&&this.dragonIndex?1.6:level>=3?2.2:3);
-      this.lastBreath=this.elapsed;
-      if(victim)this.strikeMob(victim,5,this.p.x,this.p.z);
+      if(victim)this.strikeMob(victim,5,eye[0],eye[2]);
+      this.breathTrail(eye,d,end,solar);
+      if(this.networkHost)this.signal('breathEffect',{eye,d,end,solar,shot,hit:!!victim});
+      if(!shot&&(!victim||victim.hp>0))this.notify(victim?'Sopro • '+victim.kind:'Sopro lançado');
+    }
+    receiveBreath({eye,d,end,solar,shot,hit}) {
+      if(!this.networkGuest||!Number.isSafeInteger(shot)||shot<0||
+         ![eye,d].every(v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite))||
+         Math.max(...eye.map(Math.abs))>100001||Math.abs(Math.hypot(...d)-1)>.001||
+         !Number.isFinite(end)||end<0||end>16)return false;
+      if(shot){
+        if(shot!==this.pendingBreath)return false;
+        this.pendingBreath=0;
+        this.lastBreath=this.elapsed;
+        this.notify(hit?'Sopro • Acertou!':'Sopro lançado');
+      }else if(this.remotePlayer)this.remotePlayer.lastBreath=this.elapsed;
+      this.breathTrail(eye,d,end,solar===true);
+      return true;
+    }
+    breathTrail(eye,d,end,solar) {
       if(this.settings.motion!==false){
         const steps=Math.min(14,Math.ceil(end));
         for(let i=1;i<=steps;i++){
           const t=end*i/steps;
           this.fragments.push({x:eye[0]+d[0]*t,y:eye[1]+d[1]*t,z:eye[2]+d[2]*t,
-            b:i%2?110:this.nest.selected?114:111,life:.22,vx:0,vy:1,vz:0});
+            b:i%2?110:solar?114:111,life:.22,vx:0,vy:1,vz:0});
         }
       }
-      if(!victim||victim.hp>0)this.notify(victim?'Sopro • '+victim.kind:'Sopro lançado');
-      return true;
     }
     toggleRide() {
       const p=this.p;

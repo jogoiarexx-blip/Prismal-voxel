@@ -418,7 +418,7 @@
       mp?.close();
       mpStartSent=false;mpWorldReady=false;mpGuestEdits=[];mpEditBuffer=[];
       mpLastSeq=-1;mpPoseSeq=0;mpEntitySeq=0;mpResyncAt=0;
-      mpRemote={active:false};mpRecord=g.snapshot();mpFresh=false;
+      mpRemote={active:false};g.remotePlayer=mpRemote;mpRecord=g.snapshot();mpFresh=false;
       mp=PrismaNet.create({name:username,onMessage:onMultiplayerMessage,onStatus:onMultiplayerStatus});
       const invite=await mp.host();
       panel('mp-offer','Reconectar seu amigo',
@@ -620,7 +620,7 @@
       mpHostGuestId=id;
       if(!known)g.changed();
       remoteChestInventory=structuredClone(g.guestProfiles[id].inv);
-      mp.send({t:'guest-profile',id,rev:g.guestProfiles[id].rev,tx:g.guestProfiles[id].lastTx,seq:g.guestProfiles[id].seq||0,inv:g.guestProfiles[id].inv}).catch(()=>{});
+      mp.send({t:'guest-profile',breath:true,id,rev:g.guestProfiles[id].rev,tx:g.guestProfiles[id].lastTx,seq:g.guestProfiles[id].seq||0,inv:g.guestProfiles[id].inv}).catch(()=>{});
       mpWorldReady=true;mpLastEntity=0;flushHostEdits();toast('Mundo sincronizado com '+mp.remoteName);return;
     }
     if(msg.t==='guest-profile' && mpRole==='guest' && g?.ready && mpGuestProfile && msg.id===mpGuestProfile.id) {
@@ -635,6 +635,7 @@
         mpGuestProfile.recoveryBackup={...mpGuestProfile.pendingInv,saved:Date.now()};
       }
       g.inv=recovery.inv;g.changed();
+      g.coopBreath=msg.breath===true;
       mpGuestRevision=msg.rev;
       chestTx=Math.max(chestTx,Number.isSafeInteger(msg.tx)?msg.tx:0);
       mpGuestSeq=Math.max(mpGuestSeq,committedSeq,recovery.seq);
@@ -695,7 +696,7 @@
       if([x,y,z,yaw].every(Number.isFinite) && [x,y,z].every(v=>Math.abs(v)<100000) &&
           (seq===null || seq>mpLastSeq)) {
         if(seq!==null)mpLastSeq=seq;
-        Object.assign(mpRemote,{targetX:x,targetY:y,targetZ:z,targetYaw:yaw,
+        Object.assign(mpRemote,{poseSeq:seq,targetX:x,targetY:y,targetZ:z,targetYaw:yaw,
           moving:!!moving,crouch:!!msg.crouch,sprint:!!msg.sprint,swing:!!msg.swing,
           life:Number.isFinite(msg.life)?Math.max(0,Math.min(100,msg.life)):100,
           held:Number.isInteger(msg.held)?msg.held:0,
@@ -723,6 +724,17 @@
       g.applyRemoteBatch(msg.ops);
     } else if (msg.t==='entities' && mpRole==='guest' && g?.ready) {
       g.applyNetworkEntities(msg);
+    } else if(msg.t==='breath'&&mpRole==='host'&&mpWorldReady&&g?.ready) {
+      if(!g.guestBreath(msg.seq,msg.pitch,performance.now())&&msg.seq===mpLastSeq&&Number.isSafeInteger(msg.seq)){
+        mp.send({t:'breath-denied',shot:msg.seq,wait:Math.max(0,(g.guestBreathReady||0)-g.elapsed)}).catch(()=>{});
+      }
+    } else if(msg.t==='breath-denied'&&mpRole==='guest'&&g?.pendingBreath&&msg.shot===g.pendingBreath) {
+      g.pendingBreath=0;
+      g.breathReady=g.elapsed+(Number.isFinite(msg.wait)?Math.max(0,Math.min(3,msg.wait)):0);
+      toast(g.breathReady>g.elapsed?'Sopro recarregando':'Aproxime-se do anfitrião e tente de novo.');
+      hud();
+    } else if(msg.t==='breath-fx'&&mpRole==='guest'&&mpWorldReady&&g?.ready) {
+      g.receiveBreath(msg);
     } else if (msg.t==='mob-hit' && mpRole==='host' && mpWorldReady && g?.ready && mpRemote?.active) {
       const id=msg.id;
       const now=performance.now();
@@ -1212,7 +1224,7 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.46',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.47',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
@@ -1283,7 +1295,7 @@
     panel('nest','Ninho de dragões',
       '<div class="nest-card"><svg aria-hidden="true" viewBox="0 0 11 11" shape-rendering="crispEdges">'+pixels+'</svg><div><small>FAÍSCA · '+stage+'/4</small><h3>'+labels[stage]+'</h3>'+
       '<progress max="4" value="'+stage+'"></progress><p>Montaria atual · '+(n.selected?'Faísca':'Lúmen')+'</p></div></div>'+
-      '<div>'+training+'<p>'+(g.networkGuest?'Seu treino fica neste navegador por mundo. O sopro é exclusivo do anfitrião.':stage===4?'Faísca já pode voar com você. Use o sopro para atacar inimigos em até 16 blocos.':
+      '<div>'+training+'<p>'+(g.networkGuest?'Seu treino fica neste navegador por mundo. '+(g.coopBreath?'Sopro • 16 blocos de alcance e 3 s de recarga.':'Sopro indisponível nesta conexão.'):stage===4?'Faísca já pode voar com você. Use o sopro para atacar inimigos em até 16 blocos.':
       'Após a eclosão, alimente Faísca três vezes, com 30 segundos de jogo entre as refeições. '+(g.creative?'No Criativo, o alimento é grátis.':'Cada refeição custa uma fruta silvestre. Você tem '+fruit+'.'))+'</p></div>'+
       (hint?'<p class="nest-hint">'+hint+'</p>':btn('dragon-care',action,'primary'))+btn('resume','Voltar ao jogo'));
   }
@@ -1511,7 +1523,7 @@
         '</ul><p>O primeiro selo libera a pedra rúnica. Com os três, use a bancada para combinar cristal, cobre e vidro em um Farol Prisma. Coloque-o para acender uma aurora sobre sua base.</p></div>';
     } else
       body =
-        '<p>Mundo Prisma é um sandbox voxel de exploração, sobrevivência e construção. Explore os Campos de Âmbar, a Floresta de Névoa e as Dunas de Vidro. Nas dunas, procure os obeliscos com cristais no topo.</p><p class="muted">Versão jogável 0.9.46 · Solo e multiplayer experimental<br>Arte, sprites, tipografia de título e efeitos sonoros criados para Mundo Prisma. Seu progresso é salvo neste navegador.</p>';
+        '<p>Mundo Prisma é um sandbox voxel de exploração, sobrevivência e construção. Explore os Campos de Âmbar, a Floresta de Névoa e as Dunas de Vidro. Nas dunas, procure os obeliscos com cristais no topo.</p><p class="muted">Versão jogável 0.9.47 · Solo e multiplayer experimental<br>Arte, sprites, tipografia de título e efeitos sonoros criados para Mundo Prisma. Seu progresso é salvo neste navegador.</p>';
     panel(
       'guide',
       'Guia de campo',
@@ -1949,6 +1961,9 @@
       if(mp?.connected && !g?.applyingRemoteEdit) queueWorldEdit([[v.x,v.y,v.z,v.b]]);
     } else if (s === 'worldBatch') {
       if(mp?.connected && !g?.applyingRemoteEdit) queueWorldEdit(v);
+    } else if(s==='breathEffect'&&mpRole==='host'&&mpWorldReady&&mp?.connected) {
+      mp.send({t:'breath-fx',...v}).catch(()=>{});
+      mpLastEntity=0;
     } else if(s==='p2pHitMob' && mpRole==='guest' && mp?.connected) {
       mp.send({t:'mob-hit',id:v.id,weapon:v.weapon}).catch(()=>toast('Golpe não enviado.'));
     } else if(s==='p2pFeedMob' && mpRole==='guest' && mp?.connected) {
@@ -1980,6 +1995,29 @@
     const ping=Number.isFinite(mp.latencyMs)?mp.latencyMs+' ms':'medindo…';
     const dist=mpRemote?.active?Math.round(Math.hypot(g.p.x-mpRemote.x,g.p.z-mpRemote.z))+' m':'aguardando';
     el.textContent='◈ '+mp.remoteName+' · '+dist+' · '+ping+(mpRemote?.active?' · ♥'+Math.round(mpRemote.life??100):'');
+  }
+  function sendPose(now) {
+    mpLastPose=now; const p=g.p;
+    return mp.sendFast({t:'pose',mount:PrismaCoop.mountPose(g),seq:++mpPoseSeq,x:+p.x.toFixed(2),y:+p.y.toFixed(2),z:+p.z.toFixed(2),yaw:+p.yaw.toFixed(2),moving:g.moveSpeed>0.1,crouch:!!g.crouch,sprint:g.moveSpeed>5,
+      life:Math.round(p.life),held:g.inv[g.selected]?.b || 0,swing:g.attackCool>0});
+  }
+  function useBreath() {
+    if(!g.networkGuest)return g.dragonBreath();
+    if(!g.p.riding||g.elapsed<g.breathReady)return false;
+    if(!g.coopBreath||!mpWorldReady||!mp?.connected||!sendPose(performance.now())){
+      toast('Aguardando sincronização do sopro.');
+      return false;
+    }
+    const session=g,seq=mpPoseSeq;
+    g.pendingBreath=seq;
+    g.breathReady=g.elapsed+3;
+    mp.send({t:'breath',seq,pitch:g.p.pitch}).catch(()=>{
+      if(g!==session||g.pendingBreath!==seq)return;
+      g.pendingBreath=0;
+      g.breathReady=g.elapsed;
+      toast('Sopro não enviado.');
+    });
+    return true;
   }
   function hud() {
     if (!g) return;
@@ -2017,7 +2055,8 @@
     sprint.setAttribute('aria-pressed',String(g.touchSprint));
     const breath=pad.querySelector('[data-touch="breath"]');
     const recharge=Math.max(0,Math.ceil(g.breathReady-g.elapsed));
-    breath.hidden=!riding||g.networkGuest;
+    const canBreathe=!g.networkGuest||(g.coopBreath&&mpWorldReady&&mp?.connected);
+    breath.hidden=!riding||!canBreathe;
     breath.disabled=recharge>0;
     breath.querySelector('small').textContent=recharge?recharge+' s':'Sopro';
     $('#touchJumpLabel').textContent = riding?'Subir':g.swimming ? 'Nadar' : 'Pular';
@@ -2107,9 +2146,9 @@
         ', ' +
         Math.floor(g.bag.z);
     if(riding)task=touch?'Avance + Descer para mergulhar':'Ctrl turbo · W + Shift mergulho · X desmontar'+
-      (g.networkGuest?'':recharge?' · Sopro em '+recharge+' s':' · C sopro');
+      (!canBreathe?'':recharge?' · Sopro em '+recharge+' s':' · C sopro');
     const draco=g.mobs.find(m=>m.kind==='Draco Rubro'&&m.hp>0);
-    if(draco)task='Draco Rubro · '+draco.hp+' PV · '+(draco.wind>0?'Desvie agora!':riding&&!g.networkGuest?
+    if(draco)task='Draco Rubro · '+draco.hp+' PV · '+(draco.wind>0?'Desvie agora!':riding&&canBreathe?
       (recharge?'Sopro em '+recharge+' s':touch?'Toque em Sopro':'C para atacar'):'Mantenha distância');
     else if(riding&&navTarget?.key.startsWith('sky:'))task='Altitude '+Math.floor(g.p.y)+' / '+navTarget.y+' · Pouse junto ao baú';
     const flight=riding?' · NV '+g.flightLevel+' · '+(g.diving?'MERGULHO':g.turbo?'TURBO':g.tired&&g.energy<.4?'RECARGA':'VOO')+' '+Math.round(g.energy*100)+'%':'';
@@ -2118,7 +2157,7 @@
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.46 · ' +
+        'PRISMA 0.9.47 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +
@@ -2588,7 +2627,7 @@
         nestMenu();
         break;
       case 'KeyC':
-        if(g.dragonBreath())hud();
+        if(useBreath())hud();
         break;
       case 'KeyX':
         g.toggleRide();hud();
@@ -2706,7 +2745,7 @@
       try { b.setPointerCapture(e.pointerId); } catch {}
       b.classList.add('pressed');
       if(code==='nest')return;
-      else if(code==='breath'){if(g.dragonBreath()){haptic(25);hud();}}
+      else if(code==='breath'){if(useBreath()){haptic(25);hud();}}
       else if(code==='ride'){
         if(g.toggleRide()){
           g.resetMining();
@@ -2827,11 +2866,7 @@
       g.tick(1 / 60);
       acc -= 1 / 60;
     }
-    if (mp?.connected && now-mpLastPose>95) {
-      mpLastPose=now; const p=g.p;
-      mp.sendFast({t:'pose',mount:PrismaCoop.mountPose(g),seq:++mpPoseSeq,x:+p.x.toFixed(2),y:+p.y.toFixed(2),z:+p.z.toFixed(2),yaw:+p.yaw.toFixed(2),moving:g.moveSpeed>0.1,crouch:!!g.crouch,sprint:g.moveSpeed>5,
-        life:Math.round(p.life),held:g.inv[g.selected]?.b || 0,swing:g.attackCool>0});
-    }
+    if(mp?.connected && now-mpLastPose>95)sendPose(now);
     if(mpRole==='host' && mpWorldReady && mp?.connected && now-mpLastEntity>320) {
       mpLastEntity=now;
       mp.sendFast({t:'entities',seq:++mpEntitySeq,
