@@ -52,6 +52,7 @@ const Saves = (() => {
   const defaults = {
     quality: 1,
     desktopDynamicResolution: false,
+    occlusion: true,
     sectionMeshes: false,
     mobLOD: false,
     terrainLOD: false,

@@ -946,6 +946,23 @@ const View = (() => {
     }
     return {lines:new Float32Array(lines),faces:new Float32Array(faces)};
   }
+  // Project a complete target box onto an axis-aligned opaque rectangle.
+  // Each edge inequality is linear in depth, so its worst case is at
+  // one of the two depth extrema. Partial coverage must always draw.
+  function covered(box,planes,eye){
+    if(!box)return false;
+    for(let j=0;j<planes.length;j++){
+      const p=planes[j],a=p.axis,u=p.u,v=p.v;
+      const depth=(box[a]-eye[a])*p.sign;
+      const near=depth-box[a+3],far=depth+box[a+3];
+      if(near<=p.dist+.04)continue;
+      const x=box[u]-eye[u],y=box[v]-eye[v];
+      if(x-box[u+3]<=p.l*(p.l>0?far:near)||x+box[u+3]>=p.r*(p.r>0?near:far))continue;
+      if(y-box[v+3]<=p.b*(p.b>0?far:near)||y+box[v+3]>=p.t*(p.t>0?near:far))continue;
+      return true;
+    }
+    return false;
+  }
   class GLRender {
     constructor(canvas, gl) {
       this.canvas = canvas;
@@ -969,6 +986,7 @@ const View = (() => {
       this.meshFormat = 'quad16-shore';
       this.quadIndices = null;
       this.indexBytes = 0;
+      this.visibilityHits=0;
       this.visible = [];
       this.activeAttributes = new Set();
       this.meshBytes=0;
@@ -1005,6 +1023,8 @@ const View = (() => {
       }
     }
     remove(k) {
+      this.visibilityCache=null;
+      if(this.visible)this.visible.length=0;
       this.releaseMesh(this.meshes.get(k));
       this.meshes.delete(k);
     }
@@ -1051,11 +1071,12 @@ const View = (() => {
       return {s:this.updateMeshBuffer(old?.s,old?.sb||0,r.solid),
         a:this.updateMeshBuffer(old?.a,old?.ab||0,r.alpha),
         sb:r.solid.byteLength,ab:r.alpha.byteLength,indexedSolid,indexedAlpha,
-        solidBounds:r.solidBounds,alphaBounds:r.alphaBounds,
+        covers:r.covers,bands:r.bands,solidBounds:r.solidBounds,alphaBounds:r.alphaBounds,
         ns:indexedSolid ? solidQuads*6 : r.solid.length/6,
         na:indexedAlpha ? alphaQuads*6 : r.alpha.length/6,cx,cz,id};
     }
     install(k,r) {
+      this.visibilityCache=null;
       if (Array.isArray(r.sections)) {
         let m=this.meshes.get(k);
         if (!m?.parts) {
@@ -1078,7 +1099,54 @@ const View = (() => {
         this.meshes.set(k,this.meshPart(r,r.cx,r.cz,null,old));
       }
     }
+    blockers(eye,px,py,budget){
+      // A candidate is valid for every view direction at this eye position.
+      // Ignore near-plane intersections even on ultrawide displays.
+      const minDepth=.12*Math.hypot(1,1/px,1/py);
+      let cache=this.visibilityCache;
+      const x=Math.floor(eye[0]),y=Math.floor(eye[1]),z=Math.floor(eye[2]);
+      if(!cache||cache.x!==x||cache.y!==y||cache.z!==z||cache.budget!==budget){
+        // Rank only when entering another cell or replacing terrain. These
+        // candidates are hints, never the final result of a visibility test.
+        const candidates=[];
+        function consider(m){
+          if(!m.covers)return;
+          for(const p of m.covers){
+            const dist=(p.plane-eye[p.axis])*p.sign;
+            if(dist<=0||dist>32)continue;
+            const dx=(p.left+p.right)*.5-eye[p.u],dy=(p.bottom+p.top)*.5-eye[p.v];
+            const score=p.area/(dist*dist+dx*dx+dy*dy);
+            if(score<.05||(candidates.length===budget&&score<=candidates[budget-1].score))continue;
+            let j=candidates.length;
+            while(j&&candidates[j-1].score<score)j--;
+            candidates.splice(j,0,{face:p,axis:p.axis,u:p.u,v:p.v,sign:p.sign,score});
+            if(candidates.length>budget)candidates.pop();
+          }
+        }
+        for(const m of this.meshes.values()){
+          if(Math.abs(m.cx*16+8-eye[0])>40||Math.abs(m.cz*16+8-eye[2])>40)continue;
+          if(m.parts){for(const part of m.parts.values())consider(part);}
+          else consider(m);
+        }
+        cache=this.visibilityCache={x,y,z,budget,candidates,list:[]};
+      }else this.visibilityHits++;
+      // Always project from the current interpolated camera, even on cache hits.
+      const list=cache.list;
+      list.length=0;
+      for(const item of cache.candidates){
+        const p=item.face,dist=(p.plane-eye[p.axis])*p.sign;
+        if(dist<=minDepth)continue;
+        const u=eye[p.u],v=eye[p.v];
+        item.dist=dist;
+        item.l=(p.left+.035-u)/dist;item.r=(p.right-.035-u)/dist;
+        item.b=(p.bottom+.035-v)/dist;item.t=(p.top-.035-v)/dist;
+        list.push(item);
+      }
+      return list;
+    }
     reset() {
+      this.visibilityCache=null;
+      this.visibilityHits=0;
       this.guideKey=null;
       this.clearAttributes();
       this.rainRoofCache = new WeakMap();
@@ -1156,7 +1224,7 @@ const View = (() => {
         if (packedLamps) gl.uniform4fv(p.u.lamps,packedLamps);
       }
       useTerrain(this.p);
-      function geom(b, n, indexed = false, a = self.p.a) {
+      function geom(b, n, indexed = false, a = self.p.a, first = 0) {
         if (!n) return;
         gl.bindBuffer(gl.ARRAY_BUFFER, b);
         if (indexed) {
@@ -1164,7 +1232,7 @@ const View = (() => {
           self.attr(a.id, 1, 16, 12, gl.UNSIGNED_BYTE);
           self.attr(a.face, 1, 16, 13, gl.UNSIGNED_BYTE);
           self.attr(a.ao, 1, 16, 14, gl.UNSIGNED_SHORT);
-          gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, 0);
+          gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, first*2);
         } else {
           self.attr(a.pos, 3, 24, 0);
           self.attr(a.id, 1, 24, 12);
@@ -1175,34 +1243,81 @@ const View = (() => {
         self.calls++;
         self.tris += n / 3;
       }
-      const visible = this.visible;
-      visible.length = 0;
-      let hasAlpha = false;
-      this.calls = 1;
-      this.tris = 1;
+      const enabled=settings.occlusion!==false;
+      if(!enabled)this.visibilityCache=null;
+      const budget=settings.quality===0?6:12;
+      const previous=this.visibilityCache?.view;
+      // Only static terrain is cached. Always check actors and draw animated
+      // materials. Installs, removals and section updates invalidate the list.
+      const reuse=previous&&previous.budget===budget&&previous.px===px&&previous.py===py&&
+        previous.x===eye[0]&&previous.y===eye[1]&&previous.z===eye[2]&&
+        previous.fx===f[0]&&previous.fy===f[1]&&previous.fz===f[2]&&
+        previous.rx===r[0]&&previous.rz===r[2];
+      const planes=reuse?this.visibilityCache.list:enabled?this.blockers(eye,px,py,budget):null;
+      this.hiddenMobs=0;
+      const visible=this.visible;
+      let hasAlpha=false;
+      this.calls=1;
+      this.tris=1;
       // Water and glass often occupy a small strip of the visible terrain.
       // Test the two buffers separately without changing transparency order.
       function collect(m, distance) {
         const height = m.id == null ? Voxel.H : 16, base = (m.id || 0)*16;
         m.drawSolid = m.ns > 0 && chunkVisible(m.cx,m.cz,height,eye,r,u,f,px,py,base,m.solidBounds);
         m.drawAlpha = m.na > 0 && chunkVisible(m.cx,m.cz,height,eye,r,u,f,px,py,base,m.alphaBounds);
+        m.first=0;m.count=m.ns;
+        if(planes?.length){
+          if(m.drawSolid&&covered(m.solidBounds,planes,eye)){
+            m.drawSolid=false;self.hiddenBatches++;self.hiddenTris+=m.ns/3;
+          }
+          if(m.drawAlpha&&covered(m.alphaBounds,planes,eye)){
+            m.drawAlpha=false;self.hiddenBatches++;self.hiddenTris+=m.na/3;
+          }
+        }
+        if(enabled&&m.drawSolid&&m.bands){
+          // Trim the top and bottom only. Holes in the middle stay in
+          // the draw, keeping the cost at most one call per solid batch.
+          let first=-1,last=-1;
+          for(let i=0;i<m.bands.length;i++){
+            const b=m.bands[i];
+            if(!chunkVisible(m.cx,m.cz,height,eye,r,u,f,px,py,base,b.box)||covered(b.box,planes,eye))continue;
+            if(first<0)first=i;
+            last=i;
+          }
+          if(first<0){m.drawSolid=false;m.count=0;self.hiddenBatches++;}
+          else{
+            m.first=m.bands[first].first;
+            m.count=m.bands[last].first+m.bands[last].count-m.first;
+          }
+          self.skippedBands+=m.bands.length-(first<0?0:last-first+1);
+          self.hiddenTris+=(m.ns-m.count)/3;
+        }
         if (!m.drawSolid && !m.drawAlpha) return;
         if (m.drawAlpha) hasAlpha = true;
         m.distance = distance;
         visible.push(m);
       }
-      for (const m of this.meshes.values()) {
-        const distance = (m.cx*16+8-eye[0])**2 + (m.cz*16+8-eye[2])**2;
-        if (m.parts) {
-          if (!chunkVisible(m.cx,m.cz,Voxel.H,eye,r,u,f,px,py)) continue;
-          for (const part of m.parts.values()) collect(part,distance);
-        } else collect(m,distance);
+      if(reuse){
+        this.visibilityHits++;
+        hasAlpha=previous.hasAlpha;
+      }else{
+        this.hiddenBatches=this.hiddenTris=this.skippedBands=0;
+        visible.length=0;
+        for (const m of this.meshes.values()) {
+          const distance = (m.cx*16+8-eye[0])**2 + (m.cz*16+8-eye[2])**2;
+          if (m.parts) {
+            if (!chunkVisible(m.cx,m.cz,Voxel.H,eye,r,u,f,px,py)) continue;
+            for (const part of m.parts.values()) collect(part,distance);
+          } else collect(m,distance);
+        }
+        // One ordering for both passes. Draw nearby opaque surfaces first.
+        visible.sort((a,b)=>b.distance-a.distance);
+        if(enabled)this.visibilityCache.view={budget,px,py,x:eye[0],y:eye[1],z:eye[2],
+          fx:f[0],fy:f[1],fz:f[2],rx:r[0],rz:r[2],hasAlpha};
       }
-      // One ordering for both passes. Draw nearby opaque surfaces first.
-      visible.sort((a,b)=>b.distance-a.distance);
       for (let i = visible.length - 1; i >= 0; i--) {
         const m = visible[i];
-        if (m.drawSolid) geom(m.s,m.ns,m.indexedSolid);
+        if (m.drawSolid) geom(m.s,m.count,m.indexedSolid,self.p.a,m.first);
       }
       const ent = this.entityVertices;
       ent.length = 0;
@@ -1339,10 +1454,15 @@ const View = (() => {
       // Each creature has its own lightweight voxel anatomy and patterned palette.
       // No GLB models, image atlases or additional draw calls are necessary.
       this.mobsDrawn=0;this.mobsCulled=0;this.mobsLOD=0;
+      const actorBounds=this.actorBounds||(this.actorBounds=[0,0,0,7,7,7]);
       for (const mob of g.mobs) {
         const x=mob.x, y=mob.y, z=mob.z;
         if (![x,y,z,mob.face||0].every(Number.isFinite)) continue;
         if (!entityVisible(x,y,z,eye,r,u,f,px,py)) {this.mobsCulled++;continue;}
+        if(planes?.length){
+          actorBounds[0]=x;actorBounds[1]=y;actorBounds[2]=z;
+          if(covered(actorBounds,planes,eye)){this.hiddenMobs++;continue;}
+        }
         this.mobsDrawn++;
         const detail=mobDetailDistance(mob,eye,settings.quality,settings.mobLOD===true);
         if(detail)this.mobsLOD++;
@@ -1612,7 +1732,6 @@ const View = (() => {
         for(const m of visible)if(m.drawAlpha)geom(m.a,m.na,m.indexedAlpha,this.alphaP.a);
         gl.disable(gl.BLEND);
       }
-      visible.length = 0;
       gl.depthMask(true);
       // A single depth-tested line batch, only outdoors and when motion is enabled.
       this.rainDrops=0;

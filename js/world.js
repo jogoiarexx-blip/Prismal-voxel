@@ -1251,6 +1251,8 @@ const Voxel = (() => {
   // Four corners per face. Keep exact float positions (including thin props),
   // one byte each for material and face, and fixed-point ambient + water bits.
   const triangleCorners = [0,1,2,0,2,3];
+  // Keep the usual shoreline, grass and canopy together to preserve draw order.
+  function bandAt(y){return y>=56&&y<88?4:Math.min(sectionCount-1,(y+8)>>4);}
   function meshData(vertices, format, part, boundsKey) {
     const quads = vertices.length / 24;
     // A WebGL 1 batch with uint16 indices can address at most 65536 vertices.
@@ -1264,10 +1266,30 @@ const Voxel = (() => {
           for (let j = 0; j < 6; j++) data[dst++] = vertices[base + corner * 6 + j];
       return data;
     }
+    // Bucket whole opaque quads by height, without splitting merged faces.
+    // Consecutive bands still share a single indexed draw. Never reorder alpha.
+    let bands=null, cursor=null;
+    if(shore && boundsKey==='solidBounds' && part.id==null && quads>=48){
+      cursor=new Uint32Array(sectionCount);
+      for(let j=1;j<vertices.length;j+=24)cursor[bandAt(vertices[j])]++;
+      let first=0;
+      bands=[];
+      for(let j=0;j<sectionCount;j++){
+        const n=cursor[j];cursor[j]=first;
+        if(n)bands[j]={first:first*6,count:n*6,box:[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity]};
+        first+=n;
+      }
+      if(bands.filter(Boolean).length<2)bands=null;
+    }
     const data = new Uint8Array(quads * 64);
     const pos = new Float32Array(data.buffer), ao = new Uint16Array(data.buffer);
     let x0=Infinity, y0=Infinity, z0=Infinity, x1=-Infinity, y1=-Infinity, z1=-Infinity;
+    let band=null;
     for (let i = 0, off = 0; i < vertices.length; i += 6, off += 16) {
+      if(bands&&i%24===0){
+        const j=bandAt(vertices[i+1]);
+        off=cursor[j]++*64;band=bands[j].box;
+      }
       const p = off >> 2;
       pos[p] = vertices[i];
       pos[p + 1] = vertices[i + 1];
@@ -1276,6 +1298,10 @@ const Voxel = (() => {
       const x=pos[p], y=pos[p+1], z=pos[p+2];
       x0=Math.min(x0,x); y0=Math.min(y0,y); z0=Math.min(z0,z);
       x1=Math.max(x1,x); y1=Math.max(y1,y); z1=Math.max(z1,z);
+      if(band){
+        band[0]=Math.min(band[0],x);band[1]=Math.min(band[1],y);band[2]=Math.min(band[2],z);
+        band[3]=Math.max(band[3],x);band[4]=Math.max(band[4],y);band[5]=Math.max(band[5],z);
+      }
       data[off + 12] = vertices[i + 3];
       data[off + 13] = vertices[i + 4];
       // Reuse spare face bits for the four corners of banked water tops.
@@ -1283,6 +1309,13 @@ const Voxel = (() => {
       if (shore && vertices[i+3]===7 && vertices[i+4]===2 && vertices[i+5]>4)
         data[off + 13] |= (1 + ((off >> 4) & 3)) << 3;
       ao[(off + 14) >> 1] = Math.round(vertices[i + 5] * 1000);
+    }
+    if(bands){
+      part.bands=bands.filter(Boolean);
+      for(const b of part.bands){
+        const [a,c,d,e,f,g]=b.box;
+        b.box=[(a+e)/2,(c+f)/2,(d+g)/2,(e-a)/2+.125,(f-c)/2+.025,(g-d)/2+.025];
+      }
     }
     // Center and half-extents. Wind can shift leaves and grass by < 0.07 on X.
     part[boundsKey] = [(x0+x1)*.5,(y0+y1)*.5,(z0+z1)*.5,
@@ -1377,6 +1410,17 @@ const Voxel = (() => {
     const ambient = level => level===2 ? .46 : level===1 ? .74 : 1;
     // The complete neighborhood remains available for visibility and skylight,
     // even when only one vertical section is being regenerated.
+    // Only actual, static, opaque faces can cover something. Do not infer
+    // anything from a height map: a room, tunnel or window may be open.
+    const covers=[];
+    function finishPart(part,s,a){
+      if(covers.length){
+        covers.sort((a,b)=>b.area-a.area);
+        part.covers=covers.slice(0,24);
+        covers.length=0;
+      }
+      return packPart(part,s,a,job.meshFormat);
+    }
     function meshRange(lo, hi, solid, alpha) {
     if (lo >= hi) return;
     for (let f = 0; f < 6; f++) {
@@ -1430,6 +1474,12 @@ const Voxel = (() => {
             origin[axis] = l + (f % 2 === 0 ? 1 : 0);
             origin[u] = i;
             origin[v] = j;
+            if(job.meshFormat==='quad16-shore' && w>=2 && h>=2 &&
+                b!==6 && b!==18 && opaqueCube(b)){
+              const plane=origin[axis]+(axis===0?ox:axis===1?lo:oz);
+              const left=i+(u===0?ox:oz), bottom=j+(v===1?lo:oz);
+              covers.push({axis,u,v,sign:f%2?1:-1,plane,left,right:left+w,bottom,top:bottom+h,area:w*h});
+            }
             const light = ambient((n >> 8)&3) + (n >> 10);
             // Bake contact shading at exposed top corners, across chunk borders.
             // Attenuate on long merged faces so a short wall won't darken a field.
@@ -1584,12 +1634,12 @@ const Voxel = (() => {
         if (!Number.isInteger(id) || id<0 || id>=Math.ceil(H/16)) continue;
         const s=[], a=[];
         meshRange(id*16,Math.min(end,(id+1)*16),s,a);
-        sections.push(packPart({id},s,a,job.meshFormat));
+        sections.push(finishPart({id},s,a));
       }
       return {cx,cz,rev:job.rev,a:center.slice(),sections,solid:new Float32Array(0),alpha:new Float32Array(0)};
     }
     meshRange(0,end,solid,alpha);
-    return packPart({cx,cz,rev:job.rev,a:center.slice()},solid,alpha,job.meshFormat);
+    return finishPart({cx,cz,rev:job.rev,a:center.slice()},solid,alpha);
   }
   function ray(get, o, d, max = 5, solidOnly = false) {
     let p = o.map(Math.floor),

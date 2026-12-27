@@ -1207,13 +1207,14 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.43',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.44',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
       'Quadro médio: ' + perf.avgMs + ' ms · p95: ' + perf.p95Ms + ' ms · amostras: ' + perf.samples,
       'Resolução dinâmica: ' + Math.round((renderer.dynamicScale || 1) * 100) + '%',
       'Subchunks: ' + (g.sectionMeshes ? 'ativos (experimental)' : 'desativados') + ' · regiões sujas: ' + (g.sectionDirty?.size || 0),
+      'Visibilidade WebGL · lotes omitidos '+(renderer.hiddenBatches||0)+' · faixas '+(renderer.skippedBands||0)+' · criaturas '+(renderer.hiddenMobs||0)+' · triângulos de terreno poupados '+(renderer.hiddenTris||0),
       'Draw calls: ' + renderer.calls + ' · triângulos: ' + renderer.tris,
       'GPU terreno: ' + (Number.isFinite(renderer.meshBytes)?((renderer.meshBytes+(renderer.indexBytes||0))/1048576).toFixed(2)+' MiB':'-') + ' · uploads de malha: ' + (renderer.meshUploads ?? '-') + ' · MiB transferidos: ' + (Number.isFinite(renderer.meshUploadedBytes)?(renderer.meshUploadedBytes/1048576).toFixed(2):'-'),
       'Texturas compartilhadas: ' + (View.materials.detail.byteLength / 1024) + ' KiB em memória' +
@@ -1333,6 +1334,7 @@
       'Opções',
       '<label class="field">Qualidade gráfica<select id="quality"><option value="0">Baixa · menor distância de visão</option><option value="1">Média · água e vegetação animadas</option><option value="2">Alta · maior distância de visão</option></select></label>' +
         '<label class="checkline"><input id="desktopDynamicResolution" type="checkbox"> Resolução dinâmica no PC (priorizar FPS)</label>' +
+        '<label class="checkline"><input id="occlusion" type="checkbox"> Ocultar regiões e criaturas encobertas (WebGL)</label>' +
         '<label class="checkline"><input id="sectionMeshes" type="checkbox"> Subchunks experimentais (reabra o mundo para aplicar)</label>' +
         '<label class="checkline"><input id="mobLOD" type="checkbox"> Simplificar pequenos detalhes de criaturas distantes</label>' +
         '<label class="checkline"><input id="terrainLOD" type="checkbox"> Reduzir animação de água e vegetação distantes</label>' +
@@ -1366,6 +1368,7 @@
       ['noFlash', 'noFlash'],
       ['motion', 'motion'],
       ['desktopDynamicResolution', 'desktopDynamicResolution'],
+      ['occlusion', 'occlusion'],
       ['sectionMeshes', 'sectionMeshes'],
       ['mobLOD', 'mobLOD'],
       ['terrainLOD', 'terrainLOD'],
@@ -2090,7 +2093,7 @@
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.43 · ' +
+        'PRISMA 0.9.44 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +
@@ -2098,7 +2101,7 @@
         renderer.calls +
         ' chamadas · ' +
         renderer.tris +
-        ' triângulos\nSeed ' +
+        ' triângulos\nVisibilidade · '+(renderer.hiddenBatches||0)+' lotes · '+(renderer.skippedBands||0)+' faixas · '+(renderer.hiddenMobs||0)+' criaturas · '+(renderer.hiddenTris||0)+' triângulos poupados\nSeed ' +
         g.meta.seed +
         ' · ' +
         $('#biome').textContent +

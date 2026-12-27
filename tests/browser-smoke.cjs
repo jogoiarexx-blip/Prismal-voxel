@@ -186,6 +186,65 @@ const server=http.createServer(async(req,res)=>{
               if(ctx.getError()!==ctx.NO_ERROR||!ctx.getParameter(ctx.DEPTH_WRITEMASK)||ctx.isEnabled(ctx.BLEND))
                 throw Error('Guide leaked GL state');
             }finally{ctx.bufferData=upload}
+            // Compare every pixel in a controlled scene, using the real indexed draws.
+            renderer.reset();
+            g.hit=null;g.preview=()=>null;g.p={yaw:0,pitch:0};g.pos=[8,67,10];
+            g.mobs=[{x:8,y:66,z:-9,kind:'Zumbi',hp:8}];
+            for(let x=-1;x<=1;x++)for(let z=-2;z<=1;z++)
+              isolated.set(Voxel.key(x,z),{a:new Uint8Array(Voxel.H*256),top:100});
+            const behind=isolated.get('0,-1').a;
+            for(let x=1;x<15;x++)for(let y=60;y<75;y++)
+              behind[Voxel.idx(x,y,2)]=(x+y)%2?3:8;
+            behind[Voxel.idx(9,66,3)]=16;
+            const make=(cz,extra={})=>Voxel.makeJob({...job,cz,meshFormat:renderer.meshFormat,...extra},isolated);
+            const wall=(id,gap=false)=>{
+              const edits={};
+              for(let x=0;x<16;x++)for(let y=59;y<75;y++)
+                if(!gap||x<6||x>9||y>69||y<65)edits[Voxel.idx(x,y,6)]=id;
+              renderer.install('0,0',make(0,{edits:{'0,0':edits}}));
+            };
+            const compare=(label,quality=1)=>{
+              const read=occlusion=>{
+                renderer.draw(g,{...settings,quality,occlusion,motion:false,weatherEffects:false},1);
+                const data=new Uint8Array(canvas.width*canvas.height*4);
+                ctx.readPixels(0,0,canvas.width,canvas.height,ctx.RGBA,ctx.UNSIGNED_BYTE,data);
+                if(ctx.getError()!==ctx.NO_ERROR)throw Error('GL error '+label);
+                return {data,calls:renderer.calls,tris:renderer.tris};
+              };
+              const ref=read(false),opt=read(true);
+              if(ref.data.some((v,i)=>v!==opt.data[i])||opt.calls>ref.calls||opt.tris>ref.tris)
+                throw Error('Visibility mismatch '+label);
+              return [ref.calls,opt.calls,ref.tris,opt.tris];
+            };
+            renderer.install('0,-1',make(-1));
+            wall(3);
+            const saved=compare('wall');
+            if(renderer.hiddenBatches!==2||renderer.hiddenMobs!==1||saved[0]<=saved[1])
+              throw Error('Wall missed '+[saved,renderer.hiddenBatches,renderer.hiddenMobs]);
+            const hits=renderer.visibilityHits;
+            renderer.draw(g,{...settings,quality:1,occlusion:true,motion:false,weatherEffects:false},1);
+            if(renderer.calls!==saved[1]||renderer.tris!==saved[3])throw Error('Stale static draw');
+            if(renderer.visibilityHits<=hits)throw Error('Visibility cache miss');
+            wall(3,true);compare('opening');
+            if(renderer.hiddenMobs||renderer.hiddenBatches)throw Error('Stale wall');
+            for(const id of [16,7,6,18]){
+              wall(id);compare('non-occluder '+id,0);
+              if(renderer.hiddenMobs)throw Error('Invalid occluder '+id);
+            }
+            wall(3);g.pos=[16.3,67,10];g.p.yaw=-.35;
+            compare('edge',2);
+            renderer.remove('0,0');
+            g.pos=[8,67,10];g.p.yaw=0;compare('wall removed');
+            if(renderer.hiddenMobs)throw Error('Removed wall still active');
+            g.mobs=[];
+            for(let y=8;y<12;y++)for(let x=1;x<14;x++)behind[Voxel.idx(x,y,3)]=3;
+            isolated.get('0,-1').ht=null;
+            renderer.install('0,-1',make(-1));
+            const bands=compare('underground');
+            if(!renderer.skippedBands||bands[2]<=bands[3])throw Error('Deep geometry not skipped');
+            renderer.install('0,-1',make(-1,{sections:[0,3,4]}));wall(3);
+            compare('sections');
+            console.log('Visibility: calls and triangles before/after',JSON.stringify({saved,bands}));
             renderer.reset();renderer.install('0,0',room);
           }
           // Force a storm from the deterministic timeline, then verify the

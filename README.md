@@ -1,3 +1,11 @@
+# Mundo Prisma v0.9.44 — Oclusão no WebGL
+
+- A opção **Ocultar regiões e criaturas encobertas** vem ligada. O jogo compara os limites de cada lote de terreno e de cada criatura com superfícies sólidas que estão entre eles e a câmera. Se houver dúvida, mantém o desenho. Folhas animadas, vidro e água não servem de barreira.
+- Faixas de altura permitem cortar o começo e o fim da malha opaca na mesma chamada de desenho. Isso ajuda a omitir cavernas e vegetação junto com o terreno. Árvores não têm testes individuais. Partes encobertas entre duas faixas visíveis continuam no lote. A divisão experimental em subchunks permanece opcional.
+- A câmera parada reaproveita a lista do terreno até a próxima mudança de geometria ou projeção. Criaturas continuam sendo testadas a cada quadro. A qualidade baixa considera até seis superfícies de cada vez, e as demais até doze.
+- F3 e o diagnóstico no menu de pausa mostram lotes, faixas, criaturas e triângulos de terreno omitidos após o teste inicial do campo de visão. Não há leitura de pixels durante o jogo. O modo CPU mantém o traçado de raios anterior.
+- Para verificar, rode os testes de oclusão e de navegador. O teste WebGL compara os pixels com a opção ligada e desligada, incluindo uma parede com abertura, materiais transparentes, uma criatura, mudanças na câmera e escavação.
+
 # Mundo Prisma v0.9.43 — Ilhas flutuantes
 
 - Toque na bússola ou pressione H e escolha o Ninho de Âmbar, da Névoa ou de Cristal. Voe até a altura indicada. Pouse, desmonte e toque no baú para recolher frutas, cristais e lâmpadas.
