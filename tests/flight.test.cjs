@@ -83,5 +83,5 @@ g.networkGuest=true;
 g.flightMeters[1]=0;
 g.touchMove.forward=1;
 tick(60);
-near(g.flightMeters[1],0);
+near(g.flightMeters[1],7);
 console.log('PASS flight, dive, turbo, recovery, wall, levels, reload and guest');

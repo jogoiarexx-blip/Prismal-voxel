@@ -2447,3 +2447,13 @@ body.touchgame #touch[data-riding="false"] .touch-utilities {display:grid;grid-t
   #dialog[data-screen="nest"] p {font-size:13px;line-height:1.35;margin:0;}
   #dialog[data-screen="nest"] > button {margin:0;min-height:42px;}
 }
+
+/* Leave the touch controls clear in compact cooperative play. */
+@media (max-width: 900px), (max-height: 520px) {
+  #game #mpChatBtn {padding:0;font-size:18px;}
+  #game #mpChatBtn span {display:none;}
+  #game #mpStatus {max-width:38vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:4px 6px;font-size:9px;}
+}
+@media (orientation:landscape) and (max-height:520px) {
+  #game #mpStatus {top:70px;right:12px;max-width:29vw;}
+}

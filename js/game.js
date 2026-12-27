@@ -640,7 +640,7 @@ const Game = (() => {
     }
     careDragon() {
       const n=this.nest;
-      if(this.networkGuest||this.elapsed<n.ready)return false;
+      if((this.networkGuest&&n.stage!==4)||this.elapsed<n.ready)return false;
       if(n.stage===4){
         if(this.p.riding)return false;
         n.selected=!n.selected;
@@ -677,7 +677,7 @@ const Game = (() => {
       if(this.turbo){
         this.energy=Math.max(0,this.energy-dt/(level>=2?6:4));
         if(this.energy<=0){this.tired=true;this.touchSprint=false;}
-      }else this.energy=Math.min(1,this.energy+dt*(this.diving?.28:.16));
+      }else this.energy=Math.min(1,this.energy+dt*(this.diving?.28:this.networkGuest&&level>=3?.24:.16));
       const turn=p.yaw-(this.lastHeading??p.yaw);
       this.lastHeading=p.yaw;
       const lean=clip(-Math.sin(turn)*9-side*.29,-.54,.54);
@@ -686,7 +686,7 @@ const Game = (() => {
       this.divePose=(this.divePose||0)*(1-smooth)+Number(this.diving)*smooth;
       this.boostPose=(this.boostPose||0)*(1-smooth)+Number(this.turbo)*smooth;
       this.wingPhase=((this.wingPhase||0)+dt*(this.vy>0?6.4:this.turbo?5.6:3.6))%(Math.PI*2);
-      if(this.turbo)return level===4&&!this.dragonIndex?21:16;
+      if(this.turbo)return level===4?(!this.dragonIndex?21:this.networkGuest?19:16):16;
       return this.diving?12:sprint?10:7;
     }
     dragonBreath() {
@@ -847,7 +847,7 @@ const Game = (() => {
         }
       }
       const moved=Math.hypot(p.x-xBefore,p.z-zBefore);
-      if(p.riding&&moved>0&&!wet&&this.flightMeters&&!this.networkGuest&&
+      if(p.riding&&moved>0&&!wet&&this.flightMeters&&
           !this.bounds(p.x,p.y-.1,p.z,.1)){
         const i=this.dragonIndex,before=this.flightLevel;
         this.flightMeters[i]=Math.min(800,this.flightMeters[i]+moved);

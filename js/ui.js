@@ -302,6 +302,7 @@
     if(mpRole!=='guest'||!g?.ready||!mpHostWorldId||!mpGuestProfile)return;
     mpGuestProfile.rev=mpGuestRevision;mpGuestProfile.tx=chestTx;mpGuestProfile.seq=mpGuestSeq;
     mpGuestProfile.inv=structuredClone(g.inv);mpGuestProfile.p={...g.p};
+    mpGuestProfile.flight=PrismaCoop.guestFlight(g);
     mpGuestProfile.saved=Date.now();
     Saves.saveGuestProfile(mpHostWorldId,mpGuestProfile);
   }
@@ -670,10 +671,12 @@
       if(!src || src.schema!==1 || ![1,2,3,4,5].includes(src.generator) || typeof src.seed!=='string' ||
         typeof src.name!=='string' || !src.edits || typeof src.edits!=='object')return toast('Dados do mundo incompatíveis.');
       const rec=structuredClone(src);
+      saveGuestCheckpoint();
       const existing=g && mpHostWorldId===src.id ? {p:{...g.p},inv:structuredClone(g.inv)} : null;
       if(g){g.stop();g=null;}
       mpHostWorldId=src.id;
       mpGuestProfile=Saves.guestProfile(src.id);
+      PrismaCoop.restoreFlight(rec,mpGuestProfile.flight);
       mpGuestRevision=Number.isInteger(mpGuestProfile.rev)?mpGuestProfile.rev:0;
       mpGuestSeq=Number.isInteger(mpGuestProfile.seq)?mpGuestProfile.seq:0;
       mpLastGuestInvHash=null;
@@ -697,6 +700,7 @@
           life:Number.isFinite(msg.life)?Math.max(0,Math.min(100,msg.life)):100,
           held:Number.isInteger(msg.held)?msg.held:0,
           lastPacket:performance.now(),active:true});
+        PrismaCoop.readMount(mpRemote,msg.mount);
         if(!Number.isFinite(mpRemote.x))Object.assign(mpRemote,{x,y,z,yaw});
       }
     } else if(msg.t==='edit' && mpRole==='guest' && (!g || !g.ready)) {
@@ -817,6 +821,7 @@
       const a=1-Math.exp(-dt*12);
       for(const [prop,targ] of [['x','targetX'],['y','targetY'],['z','targetZ']])mpRemote[prop]+=(mpRemote[targ]-mpRemote[prop])*a;
     }
+    PrismaCoop.animateMount(mpRemote,dt);
     mpRemote.walkCycle=(mpRemote.walkCycle||0)+(mpRemote.moving?dt*10:0);
     const turn=Math.atan2(Math.sin(mpRemote.targetYaw-mpRemote.yaw),Math.cos(mpRemote.targetYaw-mpRemote.yaw));
     mpRemote.yaw+=turn*(1-Math.exp(-dt*9));
@@ -1207,7 +1212,7 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.45',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.46',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
@@ -1253,7 +1258,7 @@
     const labels=['Ovo da aurora','Filhote selvagem','Filhote domesticado','Jovem','Adulto'];
     const action=['Chocar o ovo','Alimentar e domesticar','Alimentar e crescer','Alimentar até a fase adulta',
       n.selected?'Escolher Lúmen':'Escolher Faísca'][stage];
-    const hint=g.networkGuest?'O anfitrião cuida do ninho neste mundo.':
+    const hint=g.networkGuest&&stage<4?'O anfitrião cuida do ninho neste mundo.':
       stage===4&&g.p.riding?'Pouse e desmonte antes de trocar de dragão.':
       wait?'Volte ao jogo por mais '+wait+' s para alimentar Faísca.':
       stage>0&&stage<4&&!g.creative&&!fruit?'Quebre folhas para encontrar frutas silvestres.':'';
@@ -1267,6 +1272,10 @@
     const level=g.flightLevel,meters=Math.floor(g.flightMeters[g.dragonIndex]);
     const skill=['','Fôlego • turbo de 6 s','Sopro rápido • recarga de 2,2 s',
       n.selected?'Chama solar • recarga de 1,6 s':'Vento lunar • turbo de 21 m/s'];
+    if(g.networkGuest){
+      skill[2]='Recarga de energia mais rápida';
+      if(n.selected)skill[3]='Turbo solar • 19 m/s';
+    }
     const training='<div class="training"><b>'+(n.selected?'Faísca':'Lúmen')+' · Nível '+level+'</b>'+
       '<progress max="800" value="'+meters+'"></progress><small>'+
       (level===4?'Dominado · '+skill[3]:meters+' / '+[0,150,400,800][level]+' m para '+skill[level])+
@@ -1274,7 +1283,7 @@
     panel('nest','Ninho de dragões',
       '<div class="nest-card"><svg aria-hidden="true" viewBox="0 0 11 11" shape-rendering="crispEdges">'+pixels+'</svg><div><small>FAÍSCA · '+stage+'/4</small><h3>'+labels[stage]+'</h3>'+
       '<progress max="4" value="'+stage+'"></progress><p>Montaria atual · '+(n.selected?'Faísca':'Lúmen')+'</p></div></div>'+
-      '<div>'+training+'<p>'+(stage===4?'Faísca já pode voar com você. Use o sopro para atacar inimigos em até 16 blocos.':
+      '<div>'+training+'<p>'+(g.networkGuest?'Seu treino fica neste navegador por mundo. O sopro é exclusivo do anfitrião.':stage===4?'Faísca já pode voar com você. Use o sopro para atacar inimigos em até 16 blocos.':
       'Após a eclosão, alimente Faísca três vezes, com 30 segundos de jogo entre as refeições. '+(g.creative?'No Criativo, o alimento é grátis.':'Cada refeição custa uma fruta silvestre. Você tem '+fruit+'.'))+'</p></div>'+
       (hint?'<p class="nest-hint">'+hint+'</p>':btn('dragon-care',action,'primary'))+btn('resume','Voltar ao jogo'));
   }
@@ -1327,6 +1336,7 @@
       toast('Falha ao salvar. A partida continua aberta.');
       return;
     }
+    saveGuestCheckpoint();
     g.stop();
     g = null;
     const wasGuest=mpGuest;
@@ -1501,7 +1511,7 @@
         '</ul><p>O primeiro selo libera a pedra rúnica. Com os três, use a bancada para combinar cristal, cobre e vidro em um Farol Prisma. Coloque-o para acender uma aurora sobre sua base.</p></div>';
     } else
       body =
-        '<p>Mundo Prisma é um sandbox voxel de exploração, sobrevivência e construção. Explore os Campos de Âmbar, a Floresta de Névoa e as Dunas de Vidro. Nas dunas, procure os obeliscos com cristais no topo.</p><p class="muted">Versão jogável 0.9.29 · Solo e multiplayer experimental<br>Arte, sprites, tipografia de título e efeitos sonoros criados para Mundo Prisma. Seu progresso é salvo neste navegador.</p>';
+        '<p>Mundo Prisma é um sandbox voxel de exploração, sobrevivência e construção. Explore os Campos de Âmbar, a Floresta de Névoa e as Dunas de Vidro. Nas dunas, procure os obeliscos com cristais no topo.</p><p class="muted">Versão jogável 0.9.46 · Solo e multiplayer experimental<br>Arte, sprites, tipografia de título e efeitos sonoros criados para Mundo Prisma. Seu progresso é salvo neste navegador.</p>';
     panel(
       'guide',
       'Guia de campo',
@@ -2108,7 +2118,7 @@
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.45 · ' +
+        'PRISMA 0.9.46 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +
@@ -2185,6 +2195,7 @@
         break;
       case 'mp-exit':
       case 'mp-leave':
+        saveGuestCheckpoint();
         if(g){g.stop();g=null;} multiplayerLeave();homeMenu();
         break;
       case 'back':
@@ -2225,7 +2236,7 @@
         nestMenu();
         break;
       case 'dragon-care':
-        if(g&&screen==='nest'){g.careDragon();nestMenu();}
+        if(g&&screen==='nest'){if(g.careDragon())saveGuestCheckpoint();nestMenu();}
         break;
       case 'resume':
         resume();
@@ -2818,7 +2829,7 @@
     }
     if (mp?.connected && now-mpLastPose>95) {
       mpLastPose=now; const p=g.p;
-      mp.sendFast({t:'pose',seq:++mpPoseSeq,x:+p.x.toFixed(2),y:+p.y.toFixed(2),z:+p.z.toFixed(2),yaw:+p.yaw.toFixed(2),moving:g.moveSpeed>0.1,crouch:!!g.crouch,sprint:g.moveSpeed>5,
+      mp.sendFast({t:'pose',mount:PrismaCoop.mountPose(g),seq:++mpPoseSeq,x:+p.x.toFixed(2),y:+p.y.toFixed(2),z:+p.z.toFixed(2),yaw:+p.yaw.toFixed(2),moving:g.moveSpeed>0.1,crouch:!!g.crouch,sprint:g.moveSpeed>5,
         life:Math.round(p.life),held:g.inv[g.selected]?.b || 0,swing:g.attackCool>0});
     }
     if(mpRole==='host' && mpWorldReady && mp?.connected && now-mpLastEntity>320) {

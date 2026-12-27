@@ -108,6 +108,38 @@ const PrismaCoop = (() => {
       conflicted:!!(pending && !replay && pending.seq>host.seq),
       seq:Math.max(host.seq,replay?pending.seq:0)};
   }
-  return {validId,validInventory,ensureProfile,transact,snapshot,syncInventory,recoverGuestInventory};
+  // Guest progress stays in this browser, keyed by the host world.
+  function guestFlight(game) {
+    return {flightMeters:game.flightMeters.slice(),energy:game.energy,tired:game.tired,solar:game.nest.selected};
+  }
+  function restoreFlight(rec,flight={}) {
+    rec.flightMeters=flight?.flightMeters;
+    rec.energy=flight?.energy;
+    rec.tired=flight?.tired;
+    if(rec.nest)rec.nest.selected=rec.nest.stage===4&&flight?.solar===true;
+  }
+  // Only visual state crosses the wire. Older peers omit the mount field.
+  function mountPose(game) {
+    if(!game.p.riding)return undefined;
+    return [game.dragonIndex,+game.bank.toFixed(2),+game.divePose.toFixed(2),+game.boostPose.toFixed(2)];
+  }
+  function readMount(peer,m) {
+    peer.riding=Array.isArray(m)&&m.length===4&&(m[0]===0||m[0]===1)&&m.every(Number.isFinite);
+    if(!peer.riding)return;
+    peer.solar=m[0]===1;
+    peer.targetBank=Math.max(-.54,Math.min(.54,m[1]));
+    peer.targetDive=Math.max(0,Math.min(1,m[2]));
+    peer.targetBoost=Math.max(0,Math.min(1,m[3]));
+  }
+  function animateMount(peer,dt) {
+    if(!peer.riding)return;
+    const k=1-Math.exp(-12*dt);
+    peer.bank=(peer.bank||0)*(1-k)+peer.targetBank*k;
+    peer.divePose=(peer.divePose||0)*(1-k)+peer.targetDive*k;
+    peer.boostPose=(peer.boostPose||0)*(1-k)+peer.targetBoost*k;
+    peer.wingPhase=((peer.wingPhase||0)+dt*(3.6+2*peer.boostPose))%(Math.PI*2);
+    peer.moveSpeed=peer.moving?8:0;
+  }
+  return {guestFlight,restoreFlight,mountPose,readMount,animateMount,validId,validInventory,ensureProfile,transact,snapshot,syncInventory,recoverGuestInventory};
 })();
 if(typeof module!=='undefined')module.exports=PrismaCoop;

@@ -1322,18 +1322,18 @@ const View = (() => {
       const ent = this.entityVertices;
       ent.length = 0;
       // Lúmen. Local coordinates share the rider's yaw and entity batch.
-      function dragon(y){
-        const phase=settings.motion===false?0:g.wingPhase??animationTime*3.6;
-        const dive=g.divePose||0,boost=g.boostPose||0,fold=.52*dive+.19*boost;
+      function dragon(y,flight){
+        const phase=settings.motion===false?0:flight.wingPhase??animationTime*3.6;
+        const dive=flight.divePose||0,boost=flight.boostPose||0,fold=.52*dive+.19*boost;
         const beat=Math.sin(phase)*(1-.84*dive-.31*boost);
         const tipBeat=Math.sin(phase-.87)*(1-.84*dive-.31*boost);
         const sweep=Math.sin(animationTime*2.1)*(1-fold);
-        const solar=g.nest?.selected, glow=solar?110:111;
-        const jaw=settings.motion===false?0:Math.max(0,1-(g.elapsed-(g.lastBreath??-1))/.42);
-        const tuck=Math.min(1,(g.moveSpeed||0)/8);
+        const solar=flight===g?g.nest?.selected:flight.solar, glow=solar?110:111;
+        const jaw=settings.motion===false?0:Math.max(0,1-(g.elapsed-(flight.lastBreath??-1))/.42);
+        const tuck=Math.min(1,(flight.moveSpeed||0)/8);
 
         function part(x,h,z,w,t,d,id=112){
-          if(g.nest?.selected){
+          if(solar){
             if(id===112)id=117;
             else if(id===108||id===109)id=114;
             else if(id===111)id=110;
@@ -1392,14 +1392,14 @@ const View = (() => {
         const curl=Math.cos(animationTime*2.1)*(settings.motion===false?0:.055);
         for(let i=tail;i<ent.length;i+=6){
           const t=Math.max(0,ent[i+2]-.8);
-          ent[i]+=t*t*(sweep*.105-(settings.motion===false?0:g.bank||0)*.19);
+          ent[i]+=t*t*(sweep*.105-(settings.motion===false?0:flight.bank||0)*.19);
           ent[i+1]+=t*t*curl;
         }
       }
       // Explorer model shared by local 3rd person and the remote P2P player.
       // Distinct torso, arms, boots, visor and pack; all procedural and batched.
       function explorerAvatar(p,remote=false) {
-        const mounted=!remote&&p.riding;
+        const mounted=p.riding,flight=remote?p:g;
         const x=p.x,y=p.y+(mounted?.41:0),z=p.z,yaw=p.yaw||0;
         const h=p.crouch?.79:1;
         const gait=remote?(p.walkCycle||0):(g.walkCycle||0);
@@ -1407,7 +1407,7 @@ const View = (() => {
         const wave=Math.sin(gait)*.10*motion;
         const bop=Math.abs(Math.sin(gait))*.035*motion;
         const start=ent.length;
-        if(mounted)dragon(p.y);
+        if(mounted)dragon(p.y,flight);
         const chest=remote?17:108, pants=remote?27:109, scarf=remote?111:113;
         box(ent,-.23,y+(.63+bop)*h,-.16,.46,.61*h,.33,chest); // coat
         box(ent,-.22,y+(.61+bop)*h,-.20,.44,.12*h,.40,12); // belt
@@ -1447,8 +1447,8 @@ const View = (() => {
           }
         }
         // Use one transform for the saddle, rider and mount.
-        const roll=mounted&&settings.motion!==false?g.bank||0:0;
-        const pitch=mounted?((g.divePose||0)*.53+(g.boostPose||0)*.08):0;
+        const roll=mounted&&settings.motion!==false?flight.bank||0:0;
+        const pitch=mounted?((flight.divePose||0)*.53+(flight.boostPose||0)*.08):0;
         const cr=Math.cos(roll),sr=Math.sin(roll),cp=Math.cos(pitch),sp=Math.sin(pitch);
         const cy=Math.cos(yaw),sy=Math.sin(yaw);
         for(let i=start;i<ent.length;i+=6){

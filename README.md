@@ -1,8 +1,15 @@
+# Mundo Prisma v0.9.46 — Voo em dupla
+
+- No multiplayer, os dois jogadores veem a montaria do parceiro, com curvas, mergulho e turbo. As animações usam as mensagens de posição existentes.
+- O convidado começa com Lúmen e salva os níveis e a energia no navegador, por mundo. Quando Faísca já é adulta ao entrar, o convidado pode escolher entre os dois dragões no Ninho após desmontar. A criação continua com o anfitrião.
+- Como o sopro fica com o anfitrião, o convidado ganha recarga de energia de 24% por segundo em voo normal aos 400 m. Aos 800 m o turbo chega a 21 blocos/s com Lúmen ou 19 com Faísca.
+- Use o mesmo navegador e perfil para retomar o treino. Limpar os dados do site apaga o progresso local do convidado.
+
 # Mundo Prisma v0.9.45 — Voo dos dragões
 
 - Avance com **W** ou com o direcional. Para mergulhar, mantenha **Shift** ou **Descer** enquanto avança. A descida desacelera perto do chão.
 - Para ativar o turbo, avance segurando **Ctrl** ou toque em **Turbo** no celular enquanto avança. A carga cheia dura 4 segundos. Depois de esgotar a energia, recupere 40% para reativar. Mergulhar sem turbo acelera a recarga.
-- Cada dragão evolui pela distância horizontal percorrida no ar. Acompanhe o progresso no **Ninho**. O mundo salva a evolução do jogador local ou anfitrião. Convidados não acumulam distância.
+- Cada dragão evolui pela distância horizontal percorrida no ar. Acompanhe o progresso no **Ninho**.
 - Aos **150 m** o turbo dura 6 segundos. Aos **400 m** o intervalo do sopro cai de 3 para 2,2 segundos. Aos **800 m**, Lúmen acelera de 16 para 21 blocos/s no turbo e Faísca pode soprar a cada 1,6 segundo.
 - As asas se dobram no mergulho, as patas se recolhem e o cavaleiro acompanha a inclinação da montaria. O Draco Rubro também ganhou uma animação de ataque.
 
