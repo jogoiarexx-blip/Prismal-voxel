@@ -1,3 +1,9 @@
+# Mundo Prisma v0.9.49 — Editor de controles
+
+- Abra **Pausa → Ajustar controles de toque**. Arraste o movimento ou as ações e use os controles de tamanho e opacidade para o grupo selecionado. O contorno dourado identifica o grupo ativo.
+- Cada orientação tem ajustes próprios. Gire o celular para editar o outro layout. O tamanho aplicado pode ser limitado para manter espaço para o outro grupo e para a barra rápida.
+- **Salvar** guarda os dois layouts neste navegador. **Padrão** zera os ajustes da orientação atual e **Cancelar** descarta o que mudou desde a abertura do editor. A inversão dos lados e o tipo de direcional seguem em **Opções**.
+
 # Mundo Prisma v0.9.48 — Controles de toque
 
 - Uma folha de ícones de 40 × 40 px por item atende à mochila, receitas, barra rápida e itens segurados. A mão ganhou punho de couro, manga e dedos separados. Vida, fome e ar têm barras próprias, e ferramentas mostram o desgaste.

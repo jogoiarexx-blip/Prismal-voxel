@@ -227,6 +227,7 @@
     }
   }
   function panel(id, title, body, wide = false, closable = true) {
+    if(screen==='layout')endEdit(false,false);
     pauseSim();
     screen = id;
     overlay.hidden = false;
@@ -1102,6 +1103,7 @@
     cameraHint();
     applyMobilePrefs();
     hud();
+    queueControls();
   }
   function cameraHint() {
     const hint = $('#cameraHint');
@@ -1236,7 +1238,7 @@
     const chestCount = Object.keys(g.chests || {}).length;
     const qualityNames = ['Baixa','Média','Alta'];
     return [
-      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.48',
+      'MUNDO PRISMA · DIAGNÓSTICO LOCAL v0.9.49',
       'Gerado: ' + new Date().toISOString(),
       'Motor: ' + renderer.type + ' · qualidade: ' + (qualityNames[settings.quality] || settings.quality),
       'FPS médio: ' + perf.averageFPS + ' · FPS 1% low: ' + perf.low1FPS,
@@ -1328,6 +1330,7 @@
         '</p></div>' +
         '<div class="pause-grid"><div class="pause-actions">' +
         btn('resume', icon('play') + 'Voltar ao jogo', 'primary') +
+        btn('edit-controls',icon('gear')+'Ajustar controles de toque') +
         btn('nest', '◈ Ninho de dragões') +
         btn('opgame', icon('gear') + 'Opções') +
         btn('guidegame', icon('book') + 'Guia de campo') +
@@ -1538,7 +1541,7 @@
         '</ul><p>O primeiro selo libera a pedra rúnica. Com os três, use a bancada para combinar cristal, cobre e vidro em um Farol Prisma. Coloque-o para acender uma aurora sobre sua base.</p></div>';
     } else
       body =
-        '<p>Mundo Prisma é um sandbox voxel de exploração, sobrevivência e construção. Explore os Campos de Âmbar, a Floresta de Névoa e as Dunas de Vidro. Nas dunas, procure os obeliscos com cristais no topo.</p><p class="muted">Versão jogável 0.9.48 · Solo e multiplayer experimental<br>Arte, sprites, tipografia de título e efeitos sonoros criados para Mundo Prisma. Seu progresso é salvo neste navegador.</p>';
+        '<p>Mundo Prisma é um sandbox voxel de exploração, sobrevivência e construção. Explore os Campos de Âmbar, a Floresta de Névoa e as Dunas de Vidro. Nas dunas, procure os obeliscos com cristais no topo.</p><p class="muted">Versão jogável 0.9.49 · Solo e multiplayer experimental<br>Arte, sprites, tipografia de título e efeitos sonoros criados para Mundo Prisma. Seu progresso é salvo neste navegador.</p>';
     panel(
       'guide',
       'Guia de campo',
@@ -1552,6 +1555,7 @@
     switch (screen) {
       case 'load':
         return;
+      case 'layout':return endEdit(false);
       case 'options':
         return cfgBack === 'pause' ? pauseMenu() : homeMenu();
       case 'guide':
@@ -2178,7 +2182,7 @@
     $('#debug').hidden = !debug;
     if (debug)
       $('#debug').textContent =
-        'PRISMA 0.9.48 · ' +
+        'PRISMA 0.9.49 · ' +
         renderer.type +
         '\n' +
         perfFrames.snapshot().averageFPS +
@@ -2298,6 +2302,8 @@
       case 'dragon-care':
         if(g&&screen==='nest'){if(g.careDragon())saveGuestCheckpoint();nestMenu();}
         break;
+      case 'edit-controls':
+        editControls();break;
       case 'resume':
         resume();
         break;
@@ -2445,6 +2451,7 @@
       if (gesture) return;
       document.body.classList.add('touchgame');
       g.touchAutoJump=settings.autoJump!==false;
+      if(settings.touchLayouts)queueControls();
       resetMouse();
       mouseActive = false;
       gesture = { id: e.pointerId, x: e.clientX, y: e.clientY,
@@ -2865,7 +2872,134 @@
       if(e.pointerId===hotbarSwipe)hotbarSwipe=null;
     });
   }
+  // The editor captures touches above the game so dragging never uses an item.
+  const layoutPanel=$('#layoutPanel');
+  const controls={move:$('.movecluster'),actions:$('.touchact')};
+  const handles={move:$('#dragMove'),actions:$('#dragActions')};
+  let draft=null,activeGroup='move',drag=null,layoutFrame=0;
+  const layoutKey=()=>game.clientWidth>game.clientHeight?'wide':'tall';
+  function positionControls(){
+    layoutFrame=0;
+    if(game.hidden||(!draft&&!document.body.classList.contains('touchgame')))return;
+    const key=layoutKey();
+    const data=(draft||settings.touchLayouts)?.[key];
+    if(!data&&!draft){
+      game.style.removeProperty('--held-lift');
+      for(const node of Object.values(controls))node.style.transform=node.style.opacity='';
+      return;
+    }
+    const view={width:game.clientWidth,height:game.clientHeight,
+      top:Math.max(84,$('.gamehead').offsetTop+$('.gamehead').offsetHeight+8,
+        viewTop())};
+    for(const group of ['move','actions']){
+      const node=controls[group];
+      const box={x:node.offsetLeft,y:node.offsetTop,w:node.offsetWidth,h:node.offsetHeight};
+      if(!box.w||!box.h)continue;
+      const right=(group==='actions')!==!!settings.leftHanded;
+      const r=TouchLayout.fit(box,view,right,data?.[group]);
+      node.style.transform='translate('+(r.x-box.x)+'px,'+(r.y-box.y)+'px) scale('+r.scale+')';
+      node.style.opacity=r.opacity;
+      if(group==='actions')game.style.setProperty('--held-lift',Math.max(0,box.y-r.y)+'px');
+      if(!draft)continue;
+      const handle=handles[group];
+      handle.fit=r;
+      Object.assign(handle.style,{left:r.x+'px',top:r.y+'px',width:r.w+'px',height:r.h+'px'});
+      handle.setAttribute('aria-pressed',String(group===activeGroup));
+    }
+    if(draft){
+      const p=draft[key][activeGroup];
+      $('#layoutTitle').textContent=(activeGroup==='move'?'Movimento':'Ações')+' · '+(key==='wide'?'Horizontal':'Vertical');
+      $('#layoutSize').value=Math.round(p.size*100);
+      $('#layoutOpacity').value=Math.round(p.opacity*100);
+      $('#scaleValue').textContent=Math.round((handles[activeGroup].fit?.scale||p.size)*100)+'%';
+      $('#fadeValue').textContent=Math.round(p.opacity*100)+'%';
+    }
+  }
+  function viewTop(){
+    // Reserve the same space in preview and play, including the compass.
+    return game.clientHeight<=440?112:Math.min(206,Math.round(game.clientHeight*.34));
+  }
+  function queueControls(){
+    if(!layoutFrame)layoutFrame=requestAnimationFrame(positionControls);
+  }
+  function editControls(){
+    if(!g||screen!=='pause')return;
+    draft={};
+    for(const key of ['wide','tall']){
+      const saved=settings.touchLayouts?.[key];
+      draft[key]={move:TouchLayout.clean(saved?.move),actions:TouchLayout.clean(saved?.actions)};
+    }
+    screen='layout';
+    overlay.hidden=true;
+    game.classList.add('editing');
+    layoutPanel.hidden=false;
+    activeGroup='move';
+    positionControls();
+    $('#layoutSave').focus({preventScroll:true});
+  }
+  function endEdit(save,returnToPause=true){
+    if(!draft)return;
+    if(save){
+      settings.touchLayouts=draft;
+      toast(Saves.prefs(settings)?'Controles salvos':'Sem espaço. Ajustes válidos só nesta sessão.');
+    }
+    draft=drag=null;
+    game.classList.remove('editing');
+    layoutPanel.hidden=true;
+    positionControls();
+    if(returnToPause)pauseMenu();
+  }
+  for(const [group,handle] of Object.entries(handles)){
+    handle.onpointerdown=e=>{
+      if(!draft||drag||!handle.fit)return;
+      e.preventDefault();
+      activeGroup=group;
+      const key=layoutKey();
+      drag={id:e.pointerId,x:e.clientX,y:e.clientY,key,fit:handle.fit,p:draft[key][group]};
+      handle.setPointerCapture(e.pointerId);
+      positionControls();
+    };
+    handle.onpointermove=e=>{
+      if(!drag||drag.id!==e.pointerId||drag.key!==layoutKey())return;
+      draft[drag.key][group]=TouchLayout.move(drag.p,drag.fit,e.clientX-drag.x,e.clientY-drag.y);
+      queueControls();
+    };
+    handle.onlostpointercapture=handle.onpointercancel=handle.onpointerup=e=>{
+      if(drag?.id===e.pointerId)drag=null;
+    };
+    handle.onclick=()=>{if(draft){activeGroup=group;positionControls();}};
+  }
+  for(const [id,prop] of [['layoutSize','size'],['layoutOpacity','opacity']]){
+    $('#'+id).oninput=e=>{
+      if(!draft)return;
+      draft[layoutKey()][activeGroup][prop]=Number(e.target.value)/100;
+      queueControls();
+    };
+  }
+  function editorButton(id,action){
+    const button=$('#'+id);
+    // Suppress a delayed synthetic click on the pause menu after closing.
+    button.addEventListener('touchend',e=>e.preventDefault(),{passive:false});
+    button.onpointerup=e=>{
+      if(!draft||e.pointerType!=='touch'||!button.contains(document.elementFromPoint(e.clientX,e.clientY)))return;
+      action();
+    };
+    button.onclick=e=>{if(draft&&e.pointerType!=='touch')action();};
+  }
+  editorButton('layoutDefault',()=>{
+    draft[layoutKey()]={move:TouchLayout.clean(),actions:TouchLayout.clean()};
+    positionControls();
+  });
+  editorButton('layoutSave',()=>endEdit(true));
+  editorButton('layoutCancel',()=>endEdit(false));
+  if(typeof ResizeObserver!=='undefined'){
+    const observer=new ResizeObserver(queueControls);
+    for(const node of Object.values(controls))observer.observe(node);
+  }
   window.addEventListener('resize',()=>{
+    drag=null;
+    if(draft&&renderer&&g?.ready)renderer.draw(g,settings,1);
+    queueControls();
     if(screen==='play'&&document.body.classList.contains('touchgame')){
       releaseGesture();
       clearMobileControls();

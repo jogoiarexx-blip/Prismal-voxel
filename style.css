@@ -2591,9 +2591,56 @@ body.touchgame #held {width:clamp(126px,35vw,180px);bottom:calc(201px + env(safe
 .stack-tools button:disabled {opacity:.5;}
 @media (orientation:portrait) {
   body.touchgame #touch :is(.movecluster,.touchact) {bottom:calc(129px + env(safe-area-inset-bottom));}
-  body.touchgame #held {bottom:calc(238px + env(safe-area-inset-bottom));}
+  body.touchgame #held {bottom:calc(238px + var(--held-lift,0px) + env(safe-area-inset-bottom));}
 }
 @media(max-width:370px) {
   #vitals:not(:empty) {gap:5px;padding:3px 5px;}
   .stat .meter {width:31px;}
+}
+
+/* Live touch layout preview. The game stays paused underneath. */
+#touch > :is(.movecluster,.touchact){transform-origin:0 0;}
+#game.editing #touch {display:block;}
+#game.editing :is(.gamehead,#houseCompass,#quest,#debug,#mpStatus,#cameraHint,.mp-chat-feed){visibility:hidden;}
+#layoutPanel {position:absolute;inset:0;z-index:8;pointer-events:auto;background:#03121e4d;touch-action:none;}
+.layout-bar {
+  position:absolute;left:50%;transform:translateX(-50%);top:max(8px,env(safe-area-inset-top));
+  display:grid;grid-template-columns:auto 1fr 1fr auto;align-items:center;gap:16px;
+  width:min(96%,830px);padding:12px 16px;background:#102331fa;border:1px solid #c6a362;border-radius:12px;
+  font:600 13px/1.35 system-ui;color:#eef7ef;box-shadow:0 5px 16px #05141d44;
+}
+.layout-lead {display:grid;gap:3px;}
+.layout-lead b {color:#ffe19f;font-size:14px;}
+.layout-lead small {color:#b3d9ce;}
+.layout-bar label {display:block;min-width:0;}
+.layout-bar output {color:#91efd2;font:700 12px var(--mono);}
+.layout-bar input {width:100%;height:28px;display:block;accent-color:#72d6bb;margin:0;}
+.layout-tools {display:flex;gap:6px;}
+.layout-tools button {padding:0 10px;height:40px;border-radius:6px;background:#223e4b;color:#e9f4f0;border:1px solid #507282;font:650 13px system-ui;}
+#layoutSave {color:#142735;background:#ffcf73;border-color:#f5b954;}
+#layoutPanel .layout-handle {
+  position:absolute;touch-action:none;background:#bdeee00a;cursor:grab;
+  outline:2px dashed #c2eae2b0;outline-offset:2px;border-radius:8px;padding:0;border:0;
+}
+#layoutPanel .layout-handle[aria-pressed=true] {outline:2px solid #ffd079;background:#ffcd610d;}
+#layoutPanel .layout-handle:active {cursor:grabbing;}
+@media(max-width:760px){
+  .layout-bar {gap:6px;padding:7px;grid-template-columns:1fr 1fr;}
+  .layout-lead {grid-column:1;grid-row:1;}
+  .layout-tools {grid-column:2;grid-row:1;justify-self:end;}
+  .layout-tools button {height:34px;font-size:12px;padding:0 7px;}
+  .layout-bar label {font-size:12px;}
+}
+@media(max-width:760px) and (orientation:landscape){
+  .layout-bar {grid-template-columns:1fr 1fr 1fr auto;gap:8px;}
+  .layout-tools {grid-column:4;}
+  .layout-lead b {font-size:11px;}
+  .layout-lead small {font-size:10px;}
+  .layout-tools button {padding:0 5px;}
+}
+@media(max-width:480px){
+  .layout-bar {grid-template-columns:repeat(2,minmax(0,1fr));}
+  .layout-lead {grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;}
+  .layout-tools {grid-column:1/-1;grid-row:3;justify-self:stretch;}
+  .layout-tools button {flex:1;}
 }

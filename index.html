@@ -66,7 +66,7 @@
             <button id="guide"><i data-ico="book"></i>Guia de campo</button
             ><button id="quickNew" hidden><i data-ico="plus"></i>Novo mundo</button>
           </div>
-          <span class="version"><b></b>VERSÃO 0.9.48</span>
+          <span class="version"><b></b>VERSÃO 0.9.49</span>
         </footer>
       </section>
       <section id="game" hidden aria-label="Mundo jogável">
@@ -161,6 +161,16 @@
               </div>
             </div>
           </div>
+          <section id="layoutPanel" hidden role="dialog" aria-modal="true" aria-label="Ajustar controles">
+            <div class="layout-bar">
+              <div class="layout-lead"><b id="layoutTitle"></b><small>Arraste os grupos</small></div>
+              <label>Tamanho <output id="scaleValue"></output><input type="range" min="85" max="135" step="5" id="layoutSize"></label>
+              <label>Opacidade <output id="fadeValue"></output><input type="range" min="45" max="100" step="5" id="layoutOpacity"></label>
+              <div class="layout-tools"><button id="layoutDefault">Padrão</button><button id="layoutCancel">Cancelar</button><button id="layoutSave">Salvar</button></div>
+            </div>
+            <button class="layout-handle" id="dragMove" aria-label="Posicionar movimento"></button>
+            <button class="layout-handle" id="dragActions" aria-label="Posicionar ações"></button>
+          </section>
           <pre id="debug" hidden></pre>
           <div id="hurt"></div>
         </div>
@@ -186,6 +196,7 @@
     <script defer src="js/coop.js"></script>
     <script defer src="js/performance.js"></script>
     <script defer src="js/held.js"></script>
+    <script defer src="js/touch-layout.js"></script>
     <script defer src="js/ui.js"></script>
   </body>
 </html>

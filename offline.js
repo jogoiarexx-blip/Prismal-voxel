@@ -1,6 +1,6 @@
 'use strict';
 const PREFIX = 'prisma-pages:' + self.registration.scope + ':';
-const CACHE = PREFIX + '0.9.48',
+const CACHE = PREFIX + '0.9.49',
   FILES = [
     './',
     './index.html',
@@ -13,6 +13,7 @@ const CACHE = PREFIX + '0.9.48',
     './art/items.png',
     './js/render.js',
     './js/store.js',
+    './js/touch-layout.js',
     './js/ui.js',
     './js/held.js',
     './js/performance.js',
